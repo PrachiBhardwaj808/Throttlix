@@ -26,13 +26,14 @@ import java.util.concurrent.atomic.AtomicLong;
 public class GatewayServer {
 
     // ANSI Colors for Console Output
-    private static final String RESET = "\u001B[0m";
-    private static final String CYAN = "\u001B[36m";
-    private static final String GREEN = "\u001B[32m";
-    private static final String RED = "\u001B[31m";
-    private static final String YELLOW = "\u001B[33m";
-    private static final String BOLD = "\u001B[1m";
-    private static final String DIM = "\u001B[2m";
+    // ANSI colors disabled for clean terminal output
+    private static final String RESET = "";
+    private static final String CYAN = "";
+    private static final String GREEN = "";
+    private static final String RED = "";
+    private static final String YELLOW = "";
+    private static final String BOLD = "";
+    private static final String DIM = "";
 
     private final int port;
     private final ApiKeyAuthService authService;
