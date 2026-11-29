@@ -17,14 +17,14 @@ import java.util.Scanner;
  */
 public class ClientConsole {
 
-    // ANSI Colors for Console Output
-    private static final String RESET = "\u001B[0m";
-    private static final String CYAN = "\u001B[36m";
-    private static final String GREEN = "\u001B[32m";
-    private static final String RED = "\u001B[31m";
-    private static final String YELLOW = "\u001B[33m";
-    private static final String BOLD = "\u001B[1m";
-    private static final String DIM = "\u001B[2m";
+    // ANSI colors disabled for clean terminal output
+    private static final String RESET = "";
+    private static final String CYAN = "";
+    private static final String GREEN = "";
+    private static final String RED = "";
+    private static final String YELLOW = "";
+    private static final String BOLD = "";
+    private static final String DIM = "";
 
     public static final String DEFAULT_SERVER_URL = "http://localhost:8080";
     public static final String DEFAULT_ENDPOINT = "/api/products";
