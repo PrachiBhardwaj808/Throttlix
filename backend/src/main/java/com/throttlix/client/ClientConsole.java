@@ -269,8 +269,77 @@ public class ClientConsole {
         System.out.println("  Retry-After      : " + (retryAfterHeader.equals("-") ? "-" : retryAfterHeader + " seconds"));
         System.out.println();
         System.out.println(BOLD + "  Response Body:" + RESET);
-        System.out.println(DIM + "  " + response.body() + RESET);
+        System.out.println(prettyPrintJson(response.body(), "    "));
         System.out.println(CYAN + "--------------------------------------------------------------------------------" + RESET);
+    }
+
+    private static String prettyPrintJson(String json, String indentPrefix) {
+        if (json == null || json.isBlank()) {
+            return indentPrefix + "{}";
+        }
+        StringBuilder sb = new StringBuilder();
+        int indentLevel = 0;
+        boolean inQuotes = false;
+        boolean escape = false;
+
+        sb.append(indentPrefix);
+
+        for (int i = 0; i < json.length(); i++) {
+            char c = json.charAt(i);
+
+            if (escape) {
+                sb.append(c);
+                escape = false;
+                continue;
+            }
+
+            if (c == '\\') {
+                sb.append(c);
+                escape = true;
+                continue;
+            }
+
+            if (c == '"') {
+                inQuotes = !inQuotes;
+                sb.append(c);
+                continue;
+            }
+
+            if (inQuotes) {
+                sb.append(c);
+                continue;
+            }
+
+            switch (c) {
+                case '{', '[' -> {
+                    sb.append(c).append("\n");
+                    indentLevel++;
+                    appendIndent(sb, indentPrefix, indentLevel);
+                }
+                case '}', ']' -> {
+                    sb.append("\n");
+                    indentLevel = Math.max(0, indentLevel - 1);
+                    appendIndent(sb, indentPrefix, indentLevel);
+                    sb.append(c);
+                }
+                case ',' -> {
+                    sb.append(c).append("\n");
+                    appendIndent(sb, indentPrefix, indentLevel);
+                }
+                case ':' -> sb.append(": ");
+                default -> {
+                    if (!Character.isWhitespace(c)) {
+                        sb.append(c);
+                    }
+                }
+            }
+        }
+        return sb.toString();
+    }
+
+    private static void appendIndent(StringBuilder sb, String prefix, int level) {
+        sb.append(prefix);
+        sb.append("  ".repeat(Math.max(0, level)));
     }
 
     private void configureApiKey() {

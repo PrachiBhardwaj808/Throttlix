@@ -132,12 +132,12 @@ public class RateLimitPolicy {
 
     @Override
     public String toString() {
-        return "RateLimitPolicy{" +
-                "policyId='" + policyId + '\'' +
-                ", clientId='" + clientId + '\'' +
-                ", algorithmType=" + algorithmType +
-                ", limit=" + limit +
-                ", enabled=" + enabled +
+        return "RateLimitPolicy{\n" +
+                "  policyId='" + policyId + "'\n" +
+                "  clientId='" + clientId + "'\n" +
+                "  algorithmType=" + algorithmType + "\n" +
+                "  limit=" + limit + "\n" +
+                "  enabled=" + enabled + "\n" +
                 '}';
     }
 }
