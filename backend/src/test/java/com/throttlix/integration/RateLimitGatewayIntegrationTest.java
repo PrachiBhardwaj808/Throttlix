@@ -299,4 +299,55 @@ class RateLimitGatewayIntegrationTest {
         ServletTestResponse r4 = executeRequest("GET", "key-persistent", null);
         assertEquals(429, r4.statusCode);
     }
+
+    @Test
+    @DisplayName("Scenario 13: Token Bucket capacity 3, refill 1/s end-to-end HTTP 200/429")
+    void testScenario13_tokenBucketRefillAndHttp429EndToEnd() throws Exception {
+        authService.registerKey("key-tb-e2e", "client-tb-e2e");
+        rateLimiterService.registerPolicy(RateLimitPolicy.createTokenBucketPolicy(
+                "pol-tb-e2e", "client-tb-e2e", 3, 1, 1000
+        ));
+
+        for (int i = 0; i < 3; i++) {
+            ServletTestResponse ok = executeRequest("GET", "key-tb-e2e", null);
+            assertEquals(200, ok.statusCode, "Request " + (i + 1) + " should succeed");
+        }
+
+        ServletTestResponse rejected = executeRequest("GET", "key-tb-e2e", null);
+        assertEquals(429, rejected.statusCode);
+        assertNotNull(rejected.headers.get("Retry-After"));
+
+        Thread.sleep(1050);
+        ServletTestResponse afterOneSec = executeRequest("GET", "key-tb-e2e", null);
+        assertEquals(200, afterOneSec.statusCode, "1 token should be available after ~1s");
+
+        Thread.sleep(1050);
+        ServletTestResponse afterTwoSec = executeRequest("GET", "key-tb-e2e", null);
+        assertEquals(200, afterTwoSec.statusCode, "1 more token should be available after another ~1s");
+
+        ServletTestResponse immediateExcess = executeRequest("GET", "key-tb-e2e", null);
+        assertEquals(429, immediateExcess.statusCode);
+    }
+
+    @Test
+    @DisplayName("Scenario 14: Multiple Token Bucket API keys operate independently")
+    void testScenario14_multipleTokenBucketApiKeysIndependently() throws Exception {
+        authService.registerKey("key-tb-ind-a", "client-tb-ind-a");
+        authService.registerKey("key-tb-ind-b", "client-tb-ind-b");
+
+        rateLimiterService.registerPolicy(RateLimitPolicy.createTokenBucketPolicy(
+                "pol-tb-ind-a", "client-tb-ind-a", 2, 1, 60000
+        ));
+        rateLimiterService.registerPolicy(RateLimitPolicy.createTokenBucketPolicy(
+                "pol-tb-ind-b", "client-tb-ind-b", 2, 1, 60000
+        ));
+
+        assertEquals(200, executeRequest("GET", "key-tb-ind-a", null).statusCode);
+        assertEquals(200, executeRequest("GET", "key-tb-ind-a", null).statusCode);
+        assertEquals(429, executeRequest("GET", "key-tb-ind-a", null).statusCode);
+
+        assertEquals(200, executeRequest("GET", "key-tb-ind-b", null).statusCode);
+        assertEquals(200, executeRequest("GET", "key-tb-ind-b", null).statusCode);
+        assertEquals(429, executeRequest("GET", "key-tb-ind-b", null).statusCode);
+    }
 }

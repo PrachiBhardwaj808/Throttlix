@@ -2,6 +2,8 @@ package com.throttlix.algorithm.tokenbucket;
 
 public class TokenBucket {
 
+    private static final double EPSILON = 1e-9;
+
     private final int maxTokens;
     private final int refillTokens;
     private final long refillDurationMillis;
@@ -35,6 +37,9 @@ public class TokenBucket {
 
         if (tokensToAdd > 0) {
             currentTokens = Math.min((double) maxTokens, currentTokens + tokensToAdd);
+            if (maxTokens - currentTokens < EPSILON) {
+                currentTokens = maxTokens;
+            }
             lastRefillTime = currentTimeMillis;
         }
     }
@@ -42,8 +47,8 @@ public class TokenBucket {
     public synchronized boolean tryConsume(long currentTimeMillis) {
         refill(currentTimeMillis);
 
-        if (currentTokens >= 1.0) {
-            currentTokens = currentTokens - 1.0;
+        if (currentTokens + EPSILON >= 1.0) {
+            currentTokens = Math.max(0.0, currentTokens - 1.0);
             return true;
         }
 
@@ -62,7 +67,7 @@ public class TokenBucket {
     public synchronized long calculateRetryAfterMillis(long currentTimeMillis) {
         refill(currentTimeMillis);
 
-        if (currentTokens >= 1.0) {
+        if (currentTokens + EPSILON >= 1.0) {
             return 0L;
         }
 

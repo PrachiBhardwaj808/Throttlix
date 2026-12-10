@@ -91,4 +91,23 @@ class TokenBucketTest {
         assertThrows(IllegalArgumentException.class, () -> new TokenBucket(5, 0, 1000L, 0L));
         assertThrows(IllegalArgumentException.class, () -> new TokenBucket(5, 1, 0L, 0L));
     }
+
+    @Test
+    void shouldRefillWithoutFloatingPointDriftOverSmallIntervals() {
+        TokenBucket bucket = new TokenBucket(3, 1, 1000L, 0L);
+
+        assertTrue(bucket.tryConsume(0L));
+        assertTrue(bucket.tryConsume(0L));
+        assertTrue(bucket.tryConsume(0L));
+        assertFalse(bucket.tryConsume(0L));
+
+        // 10 incremental 100ms refills = 1000ms total elapsed (0.1 * 10 in IEEE 754 is 0.9999999999999999)
+        for (long t = 100L; t <= 1000L; t += 100L) {
+            bucket.refill(t);
+        }
+
+        assertEquals(0L, bucket.calculateRetryAfterMillis(1000L));
+        assertTrue(bucket.tryConsume(1000L));
+        assertEquals(0.0, bucket.getAvailableTokens());
+    }
 }

@@ -183,4 +183,51 @@ public class TokenBucketRateLimiterTest {
         assertEquals(10, allowedCount);
         assertEquals(40, rejectedCount);
     }
+
+    @Test
+    public void testCapacityThreeRefillOnePerSecondSequence() {
+        TokenBucketRateLimiter limiter = new TokenBucketRateLimiter();
+        RateLimitPolicy policy = createPolicy("client-seq", 3, 1, 1000L);
+
+        // First 3 requests accepted
+        assertTrue(limiter.allowRequest(policy, 0L).isAllowed());
+        assertTrue(limiter.allowRequest(policy, 0L).isAllowed());
+        assertTrue(limiter.allowRequest(policy, 0L).isAllowed());
+
+        // 4th and 5th immediate requests rejected without consuming tokens
+        RateLimitResult r4 = limiter.allowRequest(policy, 0L);
+        assertFalse(r4.isAllowed());
+        assertEquals(0.0, r4.getRemainingCapacity());
+        assertEquals(1000L, r4.getRetryAfterMillis());
+
+        RateLimitResult r5 = limiter.allowRequest(policy, 0L);
+        assertFalse(r5.isAllowed());
+        assertEquals(1000L, r5.getRetryAfterMillis());
+
+        // After 1 second, 1 token becomes available
+        assertTrue(limiter.allowRequest(policy, 1000L).isAllowed());
+        assertFalse(limiter.allowRequest(policy, 1000L).isAllowed());
+
+        // After another second, 1 more token becomes available
+        assertTrue(limiter.allowRequest(policy, 2000L).isAllowed());
+        assertFalse(limiter.allowRequest(policy, 2000L).isAllowed());
+
+        // After 10 seconds idle, tokens are capped at capacity (3)
+        assertTrue(limiter.allowRequest(policy, 12000L).isAllowed());
+        assertTrue(limiter.allowRequest(policy, 12000L).isAllowed());
+        assertTrue(limiter.allowRequest(policy, 12000L).isAllowed());
+        assertFalse(limiter.allowRequest(policy, 12000L).isAllowed());
+    }
+
+    @Test
+    public void testPolicyUpdateReplacesBucketConfiguration() {
+        TokenBucketRateLimiter limiter = new TokenBucketRateLimiter();
+        RateLimitPolicy initial = createPolicy("client-upd", 5, 1, 1000L);
+        assertTrue(limiter.allowRequest(initial, 0L).isAllowed());
+
+        RateLimitPolicy updated = createPolicy("client-upd", 2, 1, 1000L);
+        assertTrue(limiter.allowRequest(updated, 0L).isAllowed());
+        assertTrue(limiter.allowRequest(updated, 0L).isAllowed());
+        assertFalse(limiter.allowRequest(updated, 0L).isAllowed());
+    }
 }

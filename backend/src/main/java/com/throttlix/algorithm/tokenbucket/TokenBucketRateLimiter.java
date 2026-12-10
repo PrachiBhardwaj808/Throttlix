@@ -26,18 +26,20 @@ public class TokenBucketRateLimiter implements RateLimiter {
         }
 
         String clientId = policy.getClientId();
-        TokenBucket bucket = clientBuckets.get(clientId);
-
-        if (bucket == null) {
-            TokenBucket newBucket = new TokenBucket(
-                    policy.getLimit(),
-                    policy.getRefillTokens(),
-                    policy.getRefillDurationMillis(),
-                    currentTimeMillis
-            );
-            TokenBucket existing = clientBuckets.putIfAbsent(clientId, newBucket);
-            bucket = (existing != null) ? existing : newBucket;
-        }
+        TokenBucket bucket = clientBuckets.compute(clientId, (key, existing) -> {
+            if (existing == null
+                    || existing.getMaxTokens() != policy.getLimit()
+                    || existing.getRefillTokens() != policy.getRefillTokens()
+                    || existing.getRefillDurationMillis() != policy.getRefillDurationMillis()) {
+                return new TokenBucket(
+                        policy.getLimit(),
+                        policy.getRefillTokens(),
+                        policy.getRefillDurationMillis(),
+                        currentTimeMillis
+                );
+            }
+            return existing;
+        });
 
         synchronized (bucket) {
             boolean requestAllowed = bucket.tryConsume(currentTimeMillis);
