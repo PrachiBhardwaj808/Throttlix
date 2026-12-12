@@ -1,11 +1,8 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react'
-import { fetchAnalytics, fetchHealthStatus, fetchLogs, sendGatewayRequest } from '../services/api'
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
+import { fetchAnalytics, fetchHealthStatus, fetchLogs } from '../services/api'
 import type {
   DashboardAnalyticsResponse,
-  GatewayCallResult,
-  GatewayEndpoint,
   HealthResponse,
-  HttpMethod,
   RequestLogRecord,
   ToastMessage,
 } from '../types/throttlix'
@@ -27,18 +24,14 @@ interface TelemetryContextValue {
   recentLogs: RequestLogRecord[]
   dashboardLoading: boolean
   dashboardError: string | null
-  refreshDashboard: () => Promise<void>
-  requestLoading: boolean
-  executeGatewayCall: (params: {
-    endpoint: GatewayEndpoint
-    method: HttpMethod
-    apiKey: string
-    silentToast?: boolean
-  }) => Promise<GatewayCallResult>
+  lastUpdatedAt: string | null
+  refreshDashboard: (silent?: boolean) => Promise<void>
   toasts: ToastMessage[]
   addToast: (toast: Omit<ToastMessage, 'id'>) => void
   dismissToast: (id: string) => void
 }
+
+const POLL_INTERVAL_MS = 3000
 
 const TelemetryContext = createContext<TelemetryContextValue | null>(null)
 
@@ -52,12 +45,13 @@ export const TelemetryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     checkedAt: null,
   })
   const [healthLoading, setHealthLoading] = useState<boolean>(true)
-  const [requestLoading, setRequestLoading] = useState<boolean>(false)
   const [analytics, setAnalytics] = useState<DashboardAnalyticsResponse | null>(null)
   const [recentLogs, setRecentLogs] = useState<RequestLogRecord[]>([])
   const [dashboardLoading, setDashboardLoading] = useState<boolean>(true)
   const [dashboardError, setDashboardError] = useState<string | null>(null)
+  const [lastUpdatedAt, setLastUpdatedAt] = useState<string | null>(null)
   const [toasts, setToasts] = useState<ToastMessage[]>([])
+  const pollingInFlightRef = useRef<boolean>(false)
 
   const dismissToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id))
@@ -88,8 +82,14 @@ export const TelemetryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     setHealthLoading(false)
   }, [])
 
-  const refreshDashboard = useCallback(async () => {
-    setDashboardLoading(true)
+  const refreshDashboard = useCallback(async (silent = false) => {
+    if (silent && pollingInFlightRef.current) {
+      return
+    }
+    pollingInFlightRef.current = true
+    if (!silent) {
+      setDashboardLoading(true)
+    }
     try {
       const [statsData, logsData] = await Promise.all([
         fetchAnalytics(),
@@ -98,79 +98,31 @@ export const TelemetryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       setAnalytics(statsData)
       setRecentLogs(logsData.logs)
       setDashboardError(null)
+      setLastUpdatedAt(new Date().toISOString())
     } catch (err) {
       setDashboardError(err instanceof Error ? err.message : 'Failed to load backend analytics')
     } finally {
-      setDashboardLoading(false)
+      pollingInFlightRef.current = false
+      if (!silent) {
+        setDashboardLoading(false)
+      }
     }
   }, [])
 
   useEffect(() => {
     void refreshHealth()
-    void refreshDashboard()
-    const timer = window.setInterval(() => {
+    void refreshDashboard(false)
+    const healthTimer = window.setInterval(() => {
       void refreshHealth()
-    }, 30000)
-    return () => window.clearInterval(timer)
+    }, 15000)
+    const dashboardTimer = window.setInterval(() => {
+      void refreshDashboard(true)
+    }, POLL_INTERVAL_MS)
+    return () => {
+      window.clearInterval(healthTimer)
+      window.clearInterval(dashboardTimer)
+    }
   }, [refreshHealth, refreshDashboard])
-
-  const executeGatewayCall = useCallback(
-    async (params: {
-      endpoint: GatewayEndpoint
-      method: HttpMethod
-      apiKey: string
-      silentToast?: boolean
-    }): Promise<GatewayCallResult> => {
-      setRequestLoading(true)
-      const result = await sendGatewayRequest({
-        endpoint: params.endpoint,
-        method: params.method,
-        apiKey: params.apiKey,
-      })
-      setRequestLoading(false)
-
-      if (!params.silentToast) {
-        if (result.statusCode === 200) {
-          addToast({
-            type: 'success',
-            title: `200 OK — ${params.endpoint}`,
-            description: `Allowed for ${result.clientId ?? 'client'} (${result.remainingCapacity ?? '—'} remaining, ${result.latencyMs} ms)`,
-          })
-        } else if (result.statusCode === 429) {
-          addToast({
-            type: 'warning',
-            title: `429 Too Many Requests — ${params.endpoint}`,
-            description: `${result.message}${result.retryAfterSeconds ? ` (Retry-After: ${result.retryAfterSeconds}s)` : ''}`,
-          })
-        } else if (result.statusCode === 401 || result.statusCode === 403) {
-          addToast({
-            type: 'error',
-            title: `HTTP ${result.statusCode} — Authentication Failed`,
-            description: result.message,
-          })
-        } else if (result.statusCode === 0) {
-          addToast({
-            type: 'error',
-            title: 'Backend Unreachable',
-            description: result.message,
-          })
-        } else {
-          addToast({
-            type: 'error',
-            title: `HTTP ${result.statusCode} — ${result.statusLabel}`,
-            description: result.message,
-          })
-        }
-      }
-
-      if (!params.silentToast) {
-        void refreshDashboard()
-      }
-
-      return result
-    },
-    [addToast, refreshDashboard]
-  )
 
   return (
     <TelemetryContext.Provider
@@ -182,9 +134,8 @@ export const TelemetryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         recentLogs,
         dashboardLoading,
         dashboardError,
+        lastUpdatedAt,
         refreshDashboard,
-        requestLoading,
-        executeGatewayCall,
         toasts,
         addToast,
         dismissToast,

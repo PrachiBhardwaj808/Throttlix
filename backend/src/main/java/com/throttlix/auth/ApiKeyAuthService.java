@@ -60,6 +60,10 @@ public class ApiKeyAuthService {
                     LOGGER.info(() -> "Authentication successful via MySQL for client: " + resolvedClient);
                     return resolvedClient;
                 }
+                if (apiKeyDAO.findByKeyHash(connection, keyHash).isPresent()) {
+                    LOGGER.warning("Authentication failed: API key or client is inactive/revoked in MySQL");
+                    return null;
+                }
             } catch (SQLException e) {
                 // If database is unreachable, log warning and fall back to local test keys
                 LOGGER.log(Level.WARNING, () -> "MySQL authentication unavailable: " + e.getMessage());

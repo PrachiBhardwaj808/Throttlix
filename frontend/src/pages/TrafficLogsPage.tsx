@@ -1,11 +1,11 @@
-import React, { useCallback, useEffect, useState } from 'react'
-import { GatewayRequestRunner } from '../components/GatewayRequestRunner'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { RefreshIcon } from '../components/ui/Icons'
 import { StatusBadge, httpStatusVariant } from '../components/ui/StatusBadge'
 import { fetchLogs } from '../services/api'
 import type { RequestLogRecord } from '../types/throttlix'
 
 const PAGE_SIZE = 10
+const POLL_INTERVAL_MS = 3000
 
 export const TrafficLogsPage: React.FC = () => {
   const [logs, setLogs] = useState<RequestLogRecord[]>([])
@@ -17,44 +17,59 @@ export const TrafficLogsPage: React.FC = () => {
   const [page, setPage] = useState(1)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const pollingInFlightRef = useRef(false)
 
-  const loadLogs = useCallback(async () => {
-    setLoading(true)
-    try {
-      const res = await fetchLogs({
-        search: search.trim() || undefined,
-        status: statusFilter,
-        endpoint: endpointFilter,
-        algorithm: algorithmFilter,
-        page,
-        pageSize: PAGE_SIZE,
-      })
-      setLogs(res.logs)
-      setTotalCount(res.totalCount)
-      setError(null)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load persisted request logs')
-    } finally {
-      setLoading(false)
-    }
-  }, [search, statusFilter, endpointFilter, algorithmFilter, page])
+  const loadLogs = useCallback(
+    async (silent = false) => {
+      if (silent && pollingInFlightRef.current) {
+        return
+      }
+      pollingInFlightRef.current = true
+      if (!silent) {
+        setLoading(true)
+      }
+      try {
+        const res = await fetchLogs({
+          search: search.trim() || undefined,
+          status: statusFilter,
+          endpoint: endpointFilter,
+          algorithm: algorithmFilter,
+          page,
+          pageSize: PAGE_SIZE,
+        })
+        setLogs(res.logs)
+        setTotalCount(res.totalCount)
+        setError(null)
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Failed to load persisted request logs')
+      } finally {
+        pollingInFlightRef.current = false
+        if (!silent) {
+          setLoading(false)
+        }
+      }
+    },
+    [search, statusFilter, endpointFilter, algorithmFilter, page]
+  )
 
   useEffect(() => {
-    void loadLogs()
+    void loadLogs(false)
+    const timer = window.setInterval(() => {
+      void loadLogs(true)
+    }, POLL_INTERVAL_MS)
+    return () => window.clearInterval(timer)
   }, [loadLogs])
 
   const totalPages = Math.max(1, Math.ceil(totalCount / PAGE_SIZE))
 
   return (
     <div className="space-y-5">
-      <GatewayRequestRunner />
-
       {error && (
         <div className="bg-rose-50 border border-rose-200 rounded-lg p-3 flex items-center justify-between gap-3 text-xs text-rose-700">
           <span>{error}</span>
           <button
             type="button"
-            onClick={() => void loadLogs()}
+            onClick={() => void loadLogs(false)}
             className="px-2.5 py-1 bg-white border border-rose-200 rounded font-medium hover:bg-rose-100"
           >
             Retry
@@ -120,15 +135,18 @@ export const TrafficLogsPage: React.FC = () => {
             </select>
           </div>
 
-          <button
-            type="button"
-            onClick={() => void loadLogs()}
-            disabled={loading}
-            className="inline-flex items-center gap-1.5 h-9 px-3 text-xs font-medium text-[#64748B] bg-white border border-[#E2E8F0] rounded-md hover:bg-slate-50"
-          >
-            <RefreshIcon className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-            Refresh
-          </button>
+          <div className="flex items-center gap-2.5 shrink-0">
+            <span className="text-[11px] text-[#64748B]">Polling every 3s</span>
+            <button
+              type="button"
+              onClick={() => void loadLogs(false)}
+              disabled={loading}
+              className="inline-flex items-center gap-1.5 h-9 px-3 text-xs font-medium text-[#64748B] bg-white border border-[#E2E8F0] rounded-md hover:bg-slate-50"
+            >
+              <RefreshIcon className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+              Refresh
+            </button>
+          </div>
         </div>
 
         {loading && logs.length === 0 ? (

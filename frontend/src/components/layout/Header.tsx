@@ -6,19 +6,19 @@ import { MenuIcon, RefreshIcon } from '../ui/Icons'
 const PAGE_TITLES: Record<NavPage, { title: string; subtitle: string }> = {
   dashboard: {
     title: 'Dashboard',
-    subtitle: 'Live gateway health, real request telemetry, and rate-limit activity',
+    subtitle: 'Live gateway health, external request telemetry, and rate-limit analytics',
   },
   'api-keys': {
     title: 'API Key Management',
-    subtitle: 'Validate keys against the live gateway and inspect backend key endpoint status',
+    subtitle: 'Manage registered clients, issue SHA-256 hashed API keys, and revoke credentials',
   },
   policies: {
     title: 'Rate Limit Policies',
-    subtitle: 'Observed Token Bucket & Sliding Window policies and configuration schema',
+    subtitle: 'Configure Token Bucket & Sliding Window policies and client assignments',
   },
   'traffic-logs': {
     title: 'API Traffic Monitoring',
-    subtitle: 'Inspect real HTTP requests, status codes, rate headers, and response latency',
+    subtitle: 'Inspect persisted external HTTP requests, status codes, algorithms, and latency',
   },
   analytics: {
     title: 'Analytics',

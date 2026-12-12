@@ -97,41 +97,57 @@ Detailed setup instructions: [docs/06-deployment/ENVIRONMENT_SETUP.md](docs/06-d
 
 ## 6. Installation & How to Run
 
-### 6.1 Database Initialization
-```bash
-# Connect to MySQL and execute schema script
+### 6.1 Database Initialization & Demo Seed Data
+```powershell
+# Connect to MySQL and execute schema + idempotent demo seed script
 mysql -u root -p < database/mysql-schema.sql
+mysql -u root -p < database/seed-demo.sql
 ```
 
-### 6.2 Backend Build & Deployment
-```bash
-# Navigate to backend directory
+The demo seed script provisions:
+- **`client-analytics`** with Token Bucket policy **`pol-analytics`** (Capacity: `10`, Refill: `5` tokens / `1000 ms`) and demo API key `thx-test-key-1` (stored as SHA-256 hash).
+- **`client-mobile`** with Sliding Window policy **`pol-mobile`** (Limit: `5` requests / `10 s`) and demo API key `thx-test-key-2` (stored as SHA-256 hash).
+
+### 6.2 Backend Gateway Execution
+```powershell
 cd backend
-
-# Build and package WAR archive
-mvn clean package
-
-# Deploy generated WAR to Apache Tomcat
-cp target/throttlix-backend.war $CATALINA_HOME/webapps/
-
-# Start Tomcat (or run via your IDE)
-$CATALINA_HOME/bin/startup.sh    # On Linux / macOS
-%CATALINA_HOME%\bin\startup.bat # On Windows
+mvn test
+mvn compile exec:java -Dexec.mainClass="com.throttlix.server.ServerConsole"
 ```
-Verify backend health: `curl http://localhost:8080/throttlix-backend/api/health`
+Verify backend health: `curl.exe -i http://localhost:8080/api/health`
 
-### 6.3 Frontend Dashboard Execution
-```bash
-# Navigate to frontend directory
+### 6.3 Frontend Admin Dashboard Execution
+```powershell
 cd frontend
-
-# Install dependencies
 npm install
-
-# Start local development server
 npm run dev
 ```
-Access the dashboard at `http://localhost:5173`.
+Access the Admin Dashboard at `http://localhost:5173` (polls live MySQL telemetry every 3 seconds).
+
+### 6.4 Terminal-Based API Testing (`curl.exe` / PowerShell)
+Send external HTTP requests from PowerShell or Windows Terminal while watching live metrics update on the Admin Dashboard:
+
+```powershell
+# 1. Valid Token Bucket request (HTTP 200 OK)
+curl.exe -i -H "X-API-Key: thx-test-key-1" http://localhost:8080/api/products
+
+# 2. Invalid API key (HTTP 401 Unauthorized)
+curl.exe -i -H "X-API-Key: invalid-key" http://localhost:8080/api/products
+
+# 3. Missing API key (HTTP 401 Unauthorized)
+curl.exe -i http://localhost:8080/api/products
+
+# 4. Token Bucket burst exhaustion (triggers HTTP 429 after 10 rapid requests)
+$urls = 1..15 | ForEach-Object { "http://localhost:8080/api/products" }
+curl.exe -s -o NUL -w "TB -> HTTP %{http_code}`n" -H "X-API-Key: thx-test-key-1" @urls
+
+# 5. Wait for Token Bucket refill and retry (HTTP 200 OK)
+Start-Sleep -Seconds 2
+curl.exe -i -H "X-API-Key: thx-test-key-1" http://localhost:8080/api/products
+
+# 6. Sliding Window enforcement (5 requests allowed / 10s, 6th returns HTTP 429)
+1..7 | ForEach-Object { curl.exe -s -o NUL -w "SW Req $_ -> HTTP %{http_code}`n" -H "X-API-Key: thx-test-key-2" http://localhost:8080/api/users }
+```
 
 ---
 

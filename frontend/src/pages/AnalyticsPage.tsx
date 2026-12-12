@@ -38,15 +38,15 @@ export const AnalyticsPage: React.FC = () => {
         </div>
       )}
 
-      <div className="flex items-center justify-between">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
         <p className="text-xs text-[#64748B]">
-          Aggregated directly from persisted MySQL <code className="font-mono">request_logs</code>
+          Aggregated directly from persisted MySQL <code className="font-mono">request_logs</code> · Polling every 3s
         </p>
         <button
           type="button"
           onClick={() => void refreshDashboard()}
           disabled={dashboardLoading}
-          className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-[#64748B] bg-white border border-[#E2E8F0] rounded-md hover:bg-slate-50"
+          className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-[#64748B] bg-white border border-[#E2E8F0] rounded-md hover:bg-slate-50 self-start sm:self-auto"
         >
           <RefreshIcon className={`w-3.5 h-3.5 ${dashboardLoading ? 'animate-spin' : ''}`} />
           Refresh
@@ -57,7 +57,7 @@ export const AnalyticsPage: React.FC = () => {
         <div className="bg-white border border-[#E2E8F0] rounded-lg p-12 text-center text-sm text-[#64748B]">
           {dashboardLoading
             ? 'Loading database analytics...'
-            : 'No persisted request logs yet. Send requests from the Dashboard or Traffic Logs page to view analytics.'}
+            : 'No persisted request logs yet. Send external API requests from PowerShell, Terminal, or Postman to view analytics.'}
         </div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">

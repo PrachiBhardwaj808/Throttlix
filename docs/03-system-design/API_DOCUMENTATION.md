@@ -147,31 +147,56 @@ Creates a rate-limiting policy.
 
 ---
 
-### 4.3 Protected Gateway Demo Endpoint
+### 4.3 Protected Gateway Demo Endpoints
 
-#### `GET /demo/orders`
-Representative protected resource demonstrating rate limiting and gateway forwarding.
+Protected gateway endpoints sit at `/api/products`, `/api/users`, and `/api/limit` on the live `GatewayServer` (`http://localhost:8080`).
 
-- **Request Headers:**
-  - `X-API-Key: tk_live_...` (required)
+#### Preconfigured Demo Clients & Keys (`database/seed-demo.sql`)
+- **Demo Client 1 (`client-analytics`):**
+  - **API Key (demo):** `thx-test-key-1` (SHA-256 hash stored in `api_keys`)
+  - **Policy (`pol-analytics`):** `TOKEN_BUCKET` — Capacity `10`, Refill `5` tokens / `1000 ms`
+- **Demo Client 2 (`client-mobile`):**
+  - **API Key (demo):** `thx-test-key-2` (SHA-256 hash stored in `api_keys`)
+  - **Policy (`pol-mobile`):** `SLIDING_WINDOW` — Limit `5` requests / `10` seconds
+
+#### `GET /api/products` (Demo Request Example)
+- **PowerShell `curl.exe` Request:**
+  ```powershell
+  curl.exe -i -H "X-API-Key: thx-test-key-1" http://localhost:8080/api/products
+  ```
 - **Response `200 OK` (Allowed):**
   ```json
   {
-    "message": "Request allowed by Throttlix Gateway",
-    "status": "SUCCESS",
-    "data": {
-      "orders": [
-        {"orderId": 101, "item": "Widget A", "quantity": 5}
-      ]
-    }
+    "status": "ALLOWED",
+    "requestId": "REQ-1001",
+    "clientId": "client-analytics",
+    "endpoint": "/api/products",
+    "algorithm": "TOKEN_BUCKET",
+    "limit": 10,
+    "remainingCapacity": 9,
+    "data": [
+      {"id": 101, "name": "Cloud Microservice API", "tier": "Enterprise"},
+      {"id": 102, "name": "Event Stream Processor", "tier": "Standard"}
+    ]
   }
   ```
 - **Response `429 Too Many Requests` (Quota Exceeded):**
   ```json
   {
-    "error": "RATE_LIMIT_EXCEEDED",
-    "message": "Rate limit exceeded. Try again after 1 second.",
-    "retryAfter": 1
+    "status": "REJECTED",
+    "statusCode": 429,
+    "clientId": "client-analytics",
+    "message": "Token Bucket rate limit exceeded",
+    "remainingCapacity": 0,
+    "retryAfterSeconds": 1
+  }
+  ```
+- **Response `401 Unauthorized` (Missing or Invalid `X-API-Key`):**
+  ```json
+  {
+    "status": "UNAUTHORIZED",
+    "statusCode": 401,
+    "message": "Invalid or revoked API key"
   }
   ```
 
@@ -179,17 +204,32 @@ Representative protected resource demonstrating rate limiting and gateway forwar
 
 ### 4.4 Observability & Analytics Endpoints
 
-#### `GET /analytics/summary`
-Returns aggregate traffic statistics for the dashboard.
+#### `GET /api/analytics`
+Returns live aggregate traffic statistics computed from MySQL `request_logs` and `api_keys`.
 
 - **Response `200 OK`:**
   ```json
   {
-    "totalRequests": 14250,
-    "allowedRequests": 13800,
-    "rejectedRequests": 450,
-    "activeClients": 12,
-    "averageLatencyMs": 3.8,
-    "timestamp": "2026-11-06T14:00:00Z"
+    "status": "SUCCESS",
+    "totalRequests": 42,
+    "successfulRequests": 34,
+    "blockedRequests": 6,
+    "activeApiKeys": 2,
+    "algorithmStats": [
+      {"algorithm": "TOKEN_BUCKET", "total": 28, "allowed": 24, "rejected": 4},
+      {"algorithm": "SLIDING_WINDOW", "total": 12, "allowed": 10, "rejected": 2}
+    ],
+    "topEndpoints": [
+      {"endpoint": "/api/products", "total": 28, "allowed": 24, "rejected": 4}
+    ],
+    "clientUsage": [
+      {"client": "client-analytics", "total": 28, "allowed": 24, "rejected": 4}
+    ],
+    "volumeOverTime": [
+      {"time": "13:45:10", "total": 12, "allowed": 10, "rejected": 2, "avgLatency": 11}
+    ]
   }
   ```
+
+#### `GET /api/logs`
+Returns paginated, filterable request logs persisted in MySQL `request_logs` (`page`, `pageSize`, `search`, `status`, `endpoint`, `algorithm`).

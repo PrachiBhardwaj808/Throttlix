@@ -82,6 +82,7 @@ public class RateLimitServlet extends HttpServlet {
                 response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
                 response.getWriter().write("""
                         {"status":"UNAUTHORIZED","message":"Missing X-API-Key header"}""");
+                recordServletLog(null, null, "/api/limit", request.getMethod(), 401, null, false, startTime);
                 return;
             }
 

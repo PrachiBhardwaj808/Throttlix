@@ -177,6 +177,12 @@ public class GatewayServer {
             String maskedKey = maskApiKey(rawApiKey);
             String timestamp = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS").format(new Date());
 
+            addCorsHeaders(exchange);
+            if ("OPTIONS".equals(method)) {
+                exchange.sendResponseHeaders(204, -1);
+                return;
+            }
+
             if (verboseLogging) {
                 System.out.println(CYAN + "--------------------------------------------------------------------------------" + RESET);
                 System.out.println(BOLD + "[REQUEST RECEIVED]  #REQ-" + requestId + RESET + " at " + timestamp);
@@ -686,6 +692,13 @@ public class GatewayServer {
             try (OutputStream os = exchange.getResponseBody()) {
                 os.write(bytes);
             }
+        }
+
+        private void addCorsHeaders(HttpExchange exchange) {
+            exchange.getResponseHeaders().set("Access-Control-Allow-Origin", "*");
+            exchange.getResponseHeaders().set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
+            exchange.getResponseHeaders().set("Access-Control-Allow-Headers", "Content-Type, X-API-Key");
+            exchange.getResponseHeaders().set("Access-Control-Expose-Headers", "X-RateLimit-Limit, X-RateLimit-Remaining, Retry-After");
         }
 
         private String readRequestBody(InputStream inputStream) throws IOException {

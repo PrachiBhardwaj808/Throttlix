@@ -3,15 +3,11 @@ import type {
   ApiKeyRecord,
   ClientRecord,
   DashboardAnalyticsResponse,
-  GatewayCallResult,
-  GatewayEndpoint,
   GeneratedApiKeyResponse,
   HealthResponse,
-  HttpMethod,
   PagedLogsResponse,
   PolicyPayload,
   PolicyRecord,
-  RateLimitGatewayResponse,
 } from '../types/throttlix'
 
 const configuredBaseUrl = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim() || 'http://localhost:8080'
@@ -64,100 +60,6 @@ export async function fetchHealthStatus(): Promise<{
       latencyMs,
       data: null,
       error: message,
-    }
-  }
-}
-
-export async function sendGatewayRequest(params: {
-  endpoint: GatewayEndpoint
-  method: HttpMethod
-  apiKey: string
-}): Promise<GatewayCallResult> {
-  const start = performance.now()
-  const cleanKey = params.apiKey.trim()
-
-  try {
-    const response = await apiClient.request<RateLimitGatewayResponse>({
-      url: params.endpoint,
-      method: params.method,
-      headers: cleanKey ? { 'X-API-Key': cleanKey } : {},
-    })
-
-    const latencyMs = Math.max(1, Math.round(performance.now() - start))
-    const body = response.data && typeof response.data === 'object' ? response.data : null
-
-    const headerLimit = response.headers['x-ratelimit-limit']
-    const headerRemaining = response.headers['x-ratelimit-remaining']
-    const headerRetryAfter = response.headers['retry-after']
-
-    const limit =
-      typeof body?.limit === 'number'
-        ? body.limit
-        : headerLimit !== undefined
-          ? Number(headerLimit)
-          : null
-
-    const remainingCapacity =
-      typeof body?.remainingCapacity === 'number'
-        ? body.remainingCapacity
-        : headerRemaining !== undefined
-          ? Number(headerRemaining)
-          : null
-
-    const retryAfterSeconds =
-      typeof body?.retryAfterSeconds === 'number'
-        ? body.retryAfterSeconds
-        : headerRetryAfter !== undefined
-          ? Number(headerRetryAfter)
-          : null
-
-    const allowed = response.status === 200 && body?.status === 'ALLOWED'
-
-    const statusLabel = body?.status ?? `HTTP_${response.status}`
-    let message = body?.message ?? ''
-    if (!message) {
-      if (response.status === 200) message = 'Request allowed by gateway'
-      else if (response.status === 401) message = 'Unauthorized: invalid or revoked X-API-Key'
-      else if (response.status === 403) message = 'Forbidden: access denied by gateway'
-      else if (response.status === 429) message = 'Rate limit exceeded (HTTP 429)'
-      else message = `Gateway responded with HTTP ${response.status}`
-    }
-
-    const collectedHeaders: Record<string, string> = {}
-    if (headerLimit !== undefined) collectedHeaders['X-RateLimit-Limit'] = String(headerLimit)
-    if (headerRemaining !== undefined) collectedHeaders['X-RateLimit-Remaining'] = String(headerRemaining)
-    if (headerRetryAfter !== undefined) collectedHeaders['Retry-After'] = String(headerRetryAfter)
-
-    return {
-      statusCode: response.status,
-      statusLabel,
-      allowed,
-      clientId: body?.clientId ?? null,
-      algorithm: body?.algorithm ?? null,
-      limit: Number.isFinite(limit) ? limit : null,
-      remainingCapacity: Number.isFinite(remainingCapacity) ? remainingCapacity : null,
-      retryAfterSeconds: Number.isFinite(retryAfterSeconds) ? retryAfterSeconds : null,
-      latencyMs,
-      message,
-      headers: collectedHeaders,
-      rawBody: body,
-    }
-  } catch (err) {
-    const latencyMs = Math.max(1, Math.round(performance.now() - start))
-    const message = axios.isAxiosError(err) ? err.message : 'Network error communicating with backend'
-    return {
-      statusCode: 0,
-      statusLabel: 'NETWORK_ERROR',
-      allowed: false,
-      clientId: null,
-      algorithm: null,
-      limit: null,
-      remainingCapacity: null,
-      retryAfterSeconds: null,
-      latencyMs,
-      message,
-      headers: {},
-      rawBody: null,
     }
   }
 }
