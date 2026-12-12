@@ -8,13 +8,21 @@ import com.throttlix.core.AlgorithmType;
 import com.throttlix.core.RateLimitPolicy;
 import com.throttlix.core.RateLimitResult;
 import com.throttlix.database.DatabaseConfig;
+import com.throttlix.service.ApiKeyManagementService;
+import com.throttlix.service.ApiKeyManagementService.GeneratedApiKey;
+import com.throttlix.service.ApiKeyManagementService.ResourceNotFoundException;
+import com.throttlix.service.ApiKeyManagementService.RevokeResult;
 import com.throttlix.service.RateLimiterService;
+import com.throttlix.util.ManagementJsonSupport;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.sql.SQLException;
 import java.text.SimpleDateFormat;
 import java.util.Date;
+import java.util.Map;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -38,6 +46,7 @@ public class GatewayServer {
     private final int port;
     private final ApiKeyAuthService authService;
     private final RateLimiterService rateLimiterService;
+    private final ApiKeyManagementService managementService;
     private final DatabaseConfig databaseConfig;
     private final boolean verboseLogging;
 
@@ -50,9 +59,16 @@ public class GatewayServer {
 
     public GatewayServer(int port, ApiKeyAuthService authService, RateLimiterService rateLimiterService,
                          DatabaseConfig databaseConfig, boolean verboseLogging) {
+        this(port, authService, rateLimiterService, new ApiKeyManagementService(), databaseConfig, verboseLogging);
+    }
+
+    public GatewayServer(int port, ApiKeyAuthService authService, RateLimiterService rateLimiterService,
+                         ApiKeyManagementService managementService, DatabaseConfig databaseConfig,
+                         boolean verboseLogging) {
         this.port = port;
         this.authService = authService;
         this.rateLimiterService = rateLimiterService;
+        this.managementService = managementService;
         this.databaseConfig = databaseConfig;
         this.verboseLogging = verboseLogging;
     }
@@ -153,6 +169,17 @@ public class GatewayServer {
             // Public Health Check Endpoint (/api/health)
             if ("/api/health".equals(path)) {
                 handleHealthCheck(exchange, requestId, startTime);
+                return;
+            }
+
+            // Client & API Key Management Endpoints (/api/clients, /api/keys, /api/keys/{id})
+            if ("/api/clients".equals(path)) {
+                handleClientsManagement(exchange, method, startTime);
+                return;
+            }
+
+            if ("/api/keys".equals(path) || path.startsWith("/api/keys/")) {
+                handleApiKeysManagement(exchange, method, path, startTime);
                 return;
             }
 
@@ -319,6 +346,97 @@ public class GatewayServer {
                 System.out.println(GREEN + "  [HEALTH] Health check request answered (200 OK)" + RESET);
                 printRequestCompletedFooter(200, startTime);
             }
+        }
+
+        private void handleClientsManagement(HttpExchange exchange, String method, long startTime) throws IOException {
+            if (!"GET".equals(method)) {
+                sendJson(exchange, 405, ManagementJsonSupport.errorToJson("METHOD_NOT_ALLOWED", 405, "Only GET is allowed on /api/clients"));
+                return;
+            }
+            try {
+                String json = ManagementJsonSupport.clientsToJson(managementService.listClients());
+                sendJson(exchange, 200, json);
+                if (verboseLogging) {
+                    printRequestCompletedFooter(200, startTime);
+                }
+            } catch (SQLException e) {
+                sendJson(exchange, 500, ManagementJsonSupport.errorToJson("ERROR", 500, "Failed to retrieve clients from database"));
+            }
+        }
+
+        private void handleApiKeysManagement(HttpExchange exchange, String method, String path, long startTime) throws IOException {
+            try {
+                if ("/api/keys".equals(path)) {
+                    if ("GET".equals(method)) {
+                        String json = ManagementJsonSupport.apiKeysToJson(managementService.listApiKeys());
+                        sendJson(exchange, 200, json);
+                        if (verboseLogging) {
+                            printRequestCompletedFooter(200, startTime);
+                        }
+                        return;
+                    }
+                    if ("POST".equals(method)) {
+                        String body = readRequestBody(exchange.getRequestBody());
+                        Map<String, String> fields = ManagementJsonSupport.parseFlatJsonObject(body);
+                        String rawClientId = fields.get("clientId");
+                        Long clientId = null;
+                        if (rawClientId != null && !rawClientId.isBlank()) {
+                            try {
+                                clientId = Long.parseLong(rawClientId.trim());
+                            } catch (NumberFormatException e) {
+                                throw new IllegalArgumentException("clientId must be a valid integer");
+                            }
+                        }
+                        GeneratedApiKey created = managementService.generateApiKey(
+                                clientId, fields.get("clientName"), fields.get("name"));
+                        sendJson(exchange, 201, ManagementJsonSupport.generatedKeyToJson(created));
+                        if (verboseLogging) {
+                            printRequestCompletedFooter(201, startTime);
+                        }
+                        return;
+                    }
+                    sendJson(exchange, 405, ManagementJsonSupport.errorToJson("METHOD_NOT_ALLOWED", 405, "Method not allowed on /api/keys"));
+                    return;
+                }
+
+                if ("DELETE".equals(method)) {
+                    String idStr = path.substring("/api/keys/".length());
+                    long apiKeyId;
+                    try {
+                        apiKeyId = Long.parseLong(idStr);
+                    } catch (NumberFormatException e) {
+                        sendJson(exchange, 400, ManagementJsonSupport.errorToJson("BAD_REQUEST", 400, "Invalid API key ID: must be a positive integer"));
+                        return;
+                    }
+                    RevokeResult result = managementService.revokeApiKey(apiKeyId);
+                    sendJson(exchange, 200, ManagementJsonSupport.revokeResultToJson(result));
+                    if (verboseLogging) {
+                        printRequestCompletedFooter(200, startTime);
+                    }
+                    return;
+                }
+
+                sendJson(exchange, 405, ManagementJsonSupport.errorToJson("METHOD_NOT_ALLOWED", 405, "Method not allowed on " + path));
+            } catch (IllegalArgumentException e) {
+                sendJson(exchange, 400, ManagementJsonSupport.errorToJson("BAD_REQUEST", 400, e.getMessage()));
+            } catch (ResourceNotFoundException e) {
+                sendJson(exchange, 404, ManagementJsonSupport.errorToJson("NOT_FOUND", 404, e.getMessage()));
+            } catch (SQLException e) {
+                sendJson(exchange, 500, ManagementJsonSupport.errorToJson("ERROR", 500, "Database operation failed: " + e.getMessage()));
+            }
+        }
+
+        private void sendJson(HttpExchange exchange, int statusCode, String json) throws IOException {
+            byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().set("Content-Type", "application/json");
+            exchange.sendResponseHeaders(statusCode, bytes.length);
+            try (OutputStream os = exchange.getResponseBody()) {
+                os.write(bytes);
+            }
+        }
+
+        private String readRequestBody(InputStream inputStream) throws IOException {
+            return new String(inputStream.readAllBytes(), StandardCharsets.UTF_8);
         }
 
         private void sendError(HttpExchange exchange, int statusCode, String status, String message,

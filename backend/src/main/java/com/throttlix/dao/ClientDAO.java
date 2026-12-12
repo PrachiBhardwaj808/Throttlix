@@ -8,6 +8,8 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
 
 public class ClientDAO {
@@ -44,6 +46,13 @@ public class ClientDAO {
             UPDATE clients
             SET active = ?
             WHERE client_id = ?
+            """;
+
+    // Query 6: List all registered clients
+    private static final String FIND_ALL_CLIENTS_SQL = """
+            SELECT client_id, name, active, created_at
+            FROM clients
+            ORDER BY client_id ASC
             """;
 
     public long createClient(Connection connection, String name) throws SQLException {
@@ -131,6 +140,21 @@ public class ClientDAO {
             statement.setLong(2, clientId);
             return statement.executeUpdate() > 0;
         }
+    }
+
+    public List<Client> findAllClients(Connection connection) throws SQLException {
+        if (connection == null) {
+            throw new IllegalArgumentException("Database connection is required");
+        }
+
+        List<Client> clients = new ArrayList<>();
+        try (PreparedStatement statement = connection.prepareStatement(FIND_ALL_CLIENTS_SQL);
+             ResultSet resultSet = statement.executeQuery()) {
+            while (resultSet.next()) {
+                clients.add(mapClient(resultSet));
+            }
+        }
+        return clients;
     }
 
     private Client mapClient(ResultSet resultSet) throws SQLException {

@@ -8,6 +8,8 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
 
 public class ApiKeyDAO {
@@ -43,6 +45,40 @@ public class ApiKeyDAO {
             FROM api_keys
             WHERE key_hash = ?
             """;
+
+    // Query 5: List all API keys joined with client name (never exposing raw keys)
+    private static final String FIND_ALL_KEYS_SQL = """
+            SELECT k.api_key_id, k.client_id, c.name AS client_name, k.name, k.active, k.created_at, k.revoked_at
+            FROM api_keys k
+            JOIN clients c ON c.client_id = k.client_id
+            ORDER BY k.api_key_id DESC
+            """;
+
+    // Query 6: Find an API key record by its primary key ID
+    private static final String FIND_KEY_BY_ID_SQL = """
+            SELECT api_key_id, client_id, name, key_hash, active, created_at, revoked_at
+            FROM api_keys
+            WHERE api_key_id = ?
+            """;
+
+    // Query 7: Revoke an API key by its primary key ID
+    private static final String REVOKE_API_KEY_BY_ID_SQL = """
+            UPDATE api_keys
+            SET active = FALSE,
+                revoked_at = CURRENT_TIMESTAMP
+            WHERE api_key_id = ?
+              AND active = TRUE
+            """;
+
+    public record ApiKeySummary(
+            long apiKeyId,
+            long clientId,
+            String clientName,
+            String name,
+            boolean active,
+            Instant createdAt,
+            Instant revokedAt
+    ) {}
 
     public long createApiKey(Connection connection, long clientId, String keyName, String keyHash) throws SQLException {
         if (connection == null) {
@@ -119,6 +155,58 @@ public class ApiKeyDAO {
                 }
                 return Optional.of(mapApiKey(resultSet));
             }
+        }
+    }
+
+    public List<ApiKeySummary> findAllKeys(Connection connection) throws SQLException {
+        if (connection == null) {
+            throw new IllegalArgumentException("Database connection is required");
+        }
+
+        List<ApiKeySummary> keys = new ArrayList<>();
+        try (PreparedStatement statement = connection.prepareStatement(FIND_ALL_KEYS_SQL);
+             ResultSet resultSet = statement.executeQuery()) {
+            while (resultSet.next()) {
+                Timestamp createdTs = resultSet.getTimestamp("created_at");
+                Timestamp revokedTs = resultSet.getTimestamp("revoked_at");
+                keys.add(new ApiKeySummary(
+                        resultSet.getLong("api_key_id"),
+                        resultSet.getLong("client_id"),
+                        resultSet.getString("client_name"),
+                        resultSet.getString("name"),
+                        resultSet.getBoolean("active"),
+                        createdTs != null ? createdTs.toInstant() : Instant.now(),
+                        revokedTs != null ? revokedTs.toInstant() : null
+                ));
+            }
+        }
+        return keys;
+    }
+
+    public Optional<ApiKey> findById(Connection connection, long apiKeyId) throws SQLException {
+        if (connection == null) {
+            throw new IllegalArgumentException("Database connection is required");
+        }
+
+        try (PreparedStatement statement = connection.prepareStatement(FIND_KEY_BY_ID_SQL)) {
+            statement.setLong(1, apiKeyId);
+            try (ResultSet resultSet = statement.executeQuery()) {
+                if (!resultSet.next()) {
+                    return Optional.empty();
+                }
+                return Optional.of(mapApiKey(resultSet));
+            }
+        }
+    }
+
+    public boolean revokeApiKeyById(Connection connection, long apiKeyId) throws SQLException {
+        if (connection == null) {
+            throw new IllegalArgumentException("Database connection is required");
+        }
+
+        try (PreparedStatement statement = connection.prepareStatement(REVOKE_API_KEY_BY_ID_SQL)) {
+            statement.setLong(1, apiKeyId);
+            return statement.executeUpdate() > 0;
         }
     }
 
