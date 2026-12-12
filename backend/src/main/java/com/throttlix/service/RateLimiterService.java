@@ -88,6 +88,12 @@ public class RateLimiterService {
         }
     }
 
+    public void evictClientPolicy(String clientId) {
+        if (clientId != null && !clientId.isBlank()) {
+            clientPolicies.remove(clientId.trim());
+        }
+    }
+
     public RateLimitResult evaluate(String clientId, long currentTimeMillis) {
         RateLimitPolicy policy = getPolicy(clientId);
         if (policy == null) {

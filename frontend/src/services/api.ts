@@ -1,9 +1,16 @@
 import axios from 'axios'
 import type {
+  ApiKeyRecord,
+  ClientRecord,
+  DashboardAnalyticsResponse,
   GatewayCallResult,
   GatewayEndpoint,
+  GeneratedApiKeyResponse,
   HealthResponse,
   HttpMethod,
+  PagedLogsResponse,
+  PolicyPayload,
+  PolicyRecord,
   RateLimitGatewayResponse,
 } from '../types/throttlix'
 
@@ -22,27 +29,11 @@ export function getConfiguredBackendUrl(): string {
   return configuredBaseUrl
 }
 
-export function maskApiKey(rawKey: string): string {
-  const clean = rawKey.trim()
-  if (!clean) return '[MISSING]'
-  if (clean.length <= 6) return '***'
-  return `${clean.slice(0, 4)}****${clean.slice(-2)}`
-}
-
-export const BACKEND_ENDPOINT_STATUS = {
-  implemented: [
-    { method: 'GET', path: '/api/health', description: 'Gateway & servlet health check' },
-    { method: 'GET, POST', path: '/api/limit', description: 'Authenticate X-API-Key & evaluate rate limit policy' },
-    { method: 'GET, POST', path: '/api/products', description: 'Gateway-protected mock products endpoint (GatewayServer)' },
-    { method: 'GET, POST', path: '/api/users', description: 'Gateway-protected mock users endpoint (GatewayServer)' },
-  ],
-  notImplemented: [
-    { method: 'GET, POST, DELETE', path: '/api/keys', reason: 'ApiKeyDAO exists in Java/JDBC, but no HTTP servlet/handler exposes it yet.' },
-    { method: 'GET, POST, PATCH', path: '/api/clients', reason: 'ClientDAO exists in Java/JDBC, but no HTTP servlet/handler exposes it yet.' },
-    { method: 'GET, POST, PUT, DELETE', path: '/api/policies', reason: 'RateLimitPolicyDAO exists in Java/JDBC, but no HTTP servlet/handler exposes it yet.' },
-    { method: 'GET', path: '/api/logs', reason: 'No request_logs table or HTTP log query endpoint is implemented in the backend.' },
-    { method: 'GET', path: '/api/analytics', reason: 'No aggregated analytics HTTP endpoint is implemented in the backend.' },
-  ],
+function extractErrorMessage(data: unknown, statusCode: number): string {
+  if (data && typeof data === 'object' && 'message' in data && typeof (data as { message?: unknown }).message === 'string') {
+    return (data as { message: string }).message
+  }
+  return `Request failed with HTTP ${statusCode}`
 }
 
 export async function fetchHealthStatus(): Promise<{
@@ -83,8 +74,6 @@ export async function sendGatewayRequest(params: {
   apiKey: string
 }): Promise<GatewayCallResult> {
   const start = performance.now()
-  const timestamp = new Date().toISOString()
-  const id = `req-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
   const cleanKey = params.apiKey.trim()
 
   try {
@@ -124,22 +113,17 @@ export async function sendGatewayRequest(params: {
 
     const allowed = response.status === 200 && body?.status === 'ALLOWED'
 
-    let statusLabel = body?.status ?? `HTTP_${response.status}`
+    const statusLabel = body?.status ?? `HTTP_${response.status}`
     let message = body?.message ?? ''
     if (!message) {
       if (response.status === 200) message = 'Request allowed by gateway'
-      else if (response.status === 401) message = 'Unauthorized: invalid or missing X-API-Key'
+      else if (response.status === 401) message = 'Unauthorized: invalid or revoked X-API-Key'
       else if (response.status === 403) message = 'Forbidden: access denied by gateway'
       else if (response.status === 429) message = 'Rate limit exceeded (HTTP 429)'
       else message = `Gateway responded with HTTP ${response.status}`
     }
 
     return {
-      id,
-      timestamp,
-      method: params.method,
-      endpoint: params.endpoint,
-      maskedKey: maskApiKey(cleanKey),
       statusCode: response.status,
       statusLabel,
       allowed,
@@ -150,17 +134,11 @@ export async function sendGatewayRequest(params: {
       retryAfterSeconds: Number.isFinite(retryAfterSeconds) ? retryAfterSeconds : null,
       latencyMs,
       message,
-      rawBody: body,
     }
   } catch (err) {
     const latencyMs = Math.max(1, Math.round(performance.now() - start))
     const message = axios.isAxiosError(err) ? err.message : 'Network error communicating with backend'
     return {
-      id,
-      timestamp,
-      method: params.method,
-      endpoint: params.endpoint,
-      maskedKey: maskApiKey(cleanKey),
       statusCode: 0,
       statusLabel: 'NETWORK_ERROR',
       allowed: false,
@@ -171,7 +149,112 @@ export async function sendGatewayRequest(params: {
       retryAfterSeconds: null,
       latencyMs,
       message,
-      rawBody: null,
     }
+  }
+}
+
+export async function fetchClients(): Promise<ClientRecord[]> {
+  const res = await apiClient.get<{ clients?: ClientRecord[] }>('/api/clients')
+  if (res.status < 200 || res.status >= 300) {
+    throw new Error(extractErrorMessage(res.data, res.status))
+  }
+  return res.data?.clients ?? []
+}
+
+export async function fetchApiKeys(): Promise<ApiKeyRecord[]> {
+  const res = await apiClient.get<{ keys?: ApiKeyRecord[] }>('/api/keys')
+  if (res.status < 200 || res.status >= 300) {
+    throw new Error(extractErrorMessage(res.data, res.status))
+  }
+  return res.data?.keys ?? []
+}
+
+export async function generateApiKey(payload: { clientId: number; name: string }): Promise<GeneratedApiKeyResponse> {
+  const res = await apiClient.post<GeneratedApiKeyResponse>('/api/keys', payload)
+  if (res.status < 200 || res.status >= 300) {
+    throw new Error(extractErrorMessage(res.data, res.status))
+  }
+  return res.data
+}
+
+export async function revokeApiKey(apiKeyId: number): Promise<void> {
+  const res = await apiClient.delete(`/api/keys/${apiKeyId}`)
+  if (res.status < 200 || res.status >= 300) {
+    throw new Error(extractErrorMessage(res.data, res.status))
+  }
+}
+
+export async function fetchPolicies(): Promise<PolicyRecord[]> {
+  const res = await apiClient.get<{ policies?: PolicyRecord[] }>('/api/policies')
+  if (res.status < 200 || res.status >= 300) {
+    throw new Error(extractErrorMessage(res.data, res.status))
+  }
+  return res.data?.policies ?? []
+}
+
+export async function createPolicy(payload: PolicyPayload): Promise<PolicyRecord> {
+  const res = await apiClient.post<{ policy: PolicyRecord }>('/api/policies', payload)
+  if (res.status < 200 || res.status >= 300) {
+    throw new Error(extractErrorMessage(res.data, res.status))
+  }
+  return res.data.policy
+}
+
+export async function updatePolicy(policyId: number, payload: PolicyPayload): Promise<PolicyRecord> {
+  const res = await apiClient.put<{ policy: PolicyRecord }>(`/api/policies/${policyId}`, payload)
+  if (res.status < 200 || res.status >= 300) {
+    throw new Error(extractErrorMessage(res.data, res.status))
+  }
+  return res.data.policy
+}
+
+export async function deletePolicy(policyId: number): Promise<void> {
+  const res = await apiClient.delete(`/api/policies/${policyId}`)
+  if (res.status < 200 || res.status >= 300) {
+    throw new Error(extractErrorMessage(res.data, res.status))
+  }
+}
+
+export async function assignPolicy(policyId: number, clientId: number): Promise<PolicyRecord> {
+  const res = await apiClient.post<{ policy: PolicyRecord }>(`/api/policies/${policyId}/assign`, { clientId })
+  if (res.status < 200 || res.status >= 300) {
+    throw new Error(extractErrorMessage(res.data, res.status))
+  }
+  return res.data.policy
+}
+
+export async function fetchLogs(params: {
+  search?: string
+  status?: string
+  endpoint?: string
+  page?: number
+  pageSize?: number
+}): Promise<PagedLogsResponse> {
+  const res = await apiClient.get<PagedLogsResponse>('/api/logs', { params })
+  if (res.status < 200 || res.status >= 300) {
+    throw new Error(extractErrorMessage(res.data, res.status))
+  }
+  return {
+    totalCount: res.data?.totalCount ?? 0,
+    page: res.data?.page ?? 1,
+    pageSize: res.data?.pageSize ?? 10,
+    logs: res.data?.logs ?? [],
+  }
+}
+
+export async function fetchAnalytics(): Promise<DashboardAnalyticsResponse> {
+  const res = await apiClient.get<DashboardAnalyticsResponse>('/api/analytics')
+  if (res.status < 200 || res.status >= 300) {
+    throw new Error(extractErrorMessage(res.data, res.status))
+  }
+  return {
+    totalRequests: res.data?.totalRequests ?? 0,
+    successfulRequests: res.data?.successfulRequests ?? 0,
+    blockedRequests: res.data?.blockedRequests ?? 0,
+    activeApiKeys: res.data?.activeApiKeys ?? 0,
+    algorithmStats: res.data?.algorithmStats ?? [],
+    topEndpoints: res.data?.topEndpoints ?? [],
+    clientUsage: res.data?.clientUsage ?? [],
+    volumeOverTime: res.data?.volumeOverTime ?? [],
   }
 }

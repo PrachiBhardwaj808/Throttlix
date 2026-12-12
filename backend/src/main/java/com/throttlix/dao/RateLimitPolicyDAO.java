@@ -7,7 +7,13 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.sql.Timestamp;
 import java.sql.Types;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 public class RateLimitPolicyDAO {
@@ -69,6 +75,68 @@ public class RateLimitPolicyDAO {
             WHERE policy_id = ?
             """;
 
+    // Query 6: List all policies with any assigned client names
+    private static final String FIND_ALL_POLICIES_SQL = """
+            SELECT p.policy_id,
+                   p.name,
+                   p.algorithm,
+                   p.request_limit,
+                   p.window_seconds,
+                   p.refill_tokens,
+                   p.refill_duration_millis,
+                   p.enabled,
+                   p.created_at,
+                   c.name AS assigned_client_name
+            FROM rate_limit_policies p
+            LEFT JOIN client_policies cp ON cp.policy_id = p.policy_id
+            LEFT JOIN clients c ON c.client_id = cp.client_id
+            ORDER BY p.policy_id DESC
+            """;
+
+    // Query 7: Update full policy fields including name, algorithm, and enabled flag
+    private static final String UPDATE_POLICY_FULL_SQL = """
+            UPDATE rate_limit_policies
+            SET name = ?,
+                algorithm = ?,
+                request_limit = ?,
+                window_seconds = ?,
+                refill_tokens = ?,
+                refill_duration_millis = ?,
+                enabled = ?
+            WHERE policy_id = ?
+            """;
+
+    // Query 8: Check if policy is currently assigned to any client
+    private static final String COUNT_POLICY_ASSIGNMENTS_SQL = """
+            SELECT COUNT(*) FROM client_policies WHERE policy_id = ?
+            """;
+
+    // Query 9: List client names assigned to a policy (for cache invalidation)
+    private static final String FIND_ASSIGNED_CLIENTS_SQL = """
+            SELECT c.name
+            FROM client_policies cp
+            JOIN clients c ON c.client_id = cp.client_id
+            WHERE cp.policy_id = ?
+            """;
+
+    // Query 10: Delete an unassigned policy
+    private static final String DELETE_POLICY_SQL = """
+            DELETE FROM rate_limit_policies WHERE policy_id = ?
+            """;
+
+    public record PolicyView(
+            long policyId,
+            String name,
+            AlgorithmType algorithm,
+            int requestLimit,
+            int windowSeconds,
+            Integer refillTokens,
+            Long refillDurationMillis,
+            boolean enabled,
+            Instant createdAt,
+            List<String> assignedClients
+    ) {}
+
     public Optional<RateLimitPolicy> findActivePolicy(Connection connection, String clientId) throws SQLException {
         if (connection == null) {
             throw new IllegalArgumentException("Database connection is required");
@@ -117,7 +185,7 @@ public class RateLimitPolicyDAO {
                 statement.setLong(6, policy.getRefillDurationMillis());
             }
 
-            statement.setBoolean(7, true);
+            statement.setBoolean(7, policy.isEnabled());
             statement.executeUpdate();
 
             try (ResultSet keys = statement.getGeneratedKeys()) {
@@ -192,6 +260,121 @@ public class RateLimitPolicyDAO {
                 long refillDurationMillis = resultSet.getLong("refill_duration_millis");
                 return Optional.of(RateLimitPolicy.createTokenBucketPolicy(pId, cName, limit, refillTokens, refillDurationMillis));
             }
+        }
+    }
+
+    public List<PolicyView> findAllPolicies(Connection connection) throws SQLException {
+        if (connection == null) {
+            throw new IllegalArgumentException("Database connection is required");
+        }
+
+        Map<Long, PolicyView> grouped = new LinkedHashMap<>();
+        try (PreparedStatement statement = connection.prepareStatement(FIND_ALL_POLICIES_SQL);
+             ResultSet rs = statement.executeQuery()) {
+            while (rs.next()) {
+                long policyId = rs.getLong("policy_id");
+                PolicyView existing = grouped.get(policyId);
+                if (existing == null) {
+                    int refillTokensVal = rs.getInt("refill_tokens");
+                    Integer refillTokens = rs.wasNull() ? null : refillTokensVal;
+                    long refillDurationVal = rs.getLong("refill_duration_millis");
+                    Long refillDuration = rs.wasNull() ? null : refillDurationVal;
+                    Timestamp createdTs = rs.getTimestamp("created_at");
+
+                    existing = new PolicyView(
+                            policyId,
+                            rs.getString("name"),
+                            AlgorithmType.valueOf(rs.getString("algorithm")),
+                            rs.getInt("request_limit"),
+                            rs.getInt("window_seconds"),
+                            refillTokens,
+                            refillDuration,
+                            rs.getBoolean("enabled"),
+                            createdTs != null ? createdTs.toInstant() : Instant.now(),
+                            new ArrayList<>()
+                    );
+                    grouped.put(policyId, existing);
+                }
+
+                String assignedClient = rs.getString("assigned_client_name");
+                if (assignedClient != null && !assignedClient.isBlank()) {
+                    existing.assignedClients().add(assignedClient);
+                }
+            }
+        }
+        return new ArrayList<>(grouped.values());
+    }
+
+    public boolean updatePolicyFull(Connection connection, long policyId, String name, RateLimitPolicy policy)
+            throws SQLException {
+        if (connection == null) {
+            throw new IllegalArgumentException("Database connection is required");
+        }
+        if (name == null || name.isBlank()) {
+            throw new IllegalArgumentException("Policy name is required");
+        }
+        if (policy == null) {
+            throw new IllegalArgumentException("Policy object is required");
+        }
+
+        try (PreparedStatement statement = connection.prepareStatement(UPDATE_POLICY_FULL_SQL)) {
+            statement.setString(1, name.trim());
+            statement.setString(2, policy.getAlgorithmType().name());
+            statement.setInt(3, policy.getLimit());
+            if (policy.getAlgorithmType() == AlgorithmType.SLIDING_WINDOW) {
+                int windowSeconds = (int) Math.max(1L, policy.getWindowDurationMillis() / 1000L);
+                statement.setInt(4, windowSeconds);
+                statement.setNull(5, Types.INTEGER);
+                statement.setNull(6, Types.BIGINT);
+            } else {
+                statement.setInt(4, 1);
+                statement.setInt(5, policy.getRefillTokens());
+                statement.setLong(6, policy.getRefillDurationMillis());
+            }
+            statement.setBoolean(7, policy.isEnabled());
+            statement.setLong(8, policyId);
+            return statement.executeUpdate() > 0;
+        }
+    }
+
+    public boolean isPolicyAssigned(Connection connection, long policyId) throws SQLException {
+        if (connection == null) {
+            throw new IllegalArgumentException("Database connection is required");
+        }
+
+        try (PreparedStatement statement = connection.prepareStatement(COUNT_POLICY_ASSIGNMENTS_SQL)) {
+            statement.setLong(1, policyId);
+            try (ResultSet rs = statement.executeQuery()) {
+                return rs.next() && rs.getInt(1) > 0;
+            }
+        }
+    }
+
+    public List<String> findAssignedClientNames(Connection connection, long policyId) throws SQLException {
+        if (connection == null) {
+            throw new IllegalArgumentException("Database connection is required");
+        }
+
+        List<String> clients = new ArrayList<>();
+        try (PreparedStatement statement = connection.prepareStatement(FIND_ASSIGNED_CLIENTS_SQL)) {
+            statement.setLong(1, policyId);
+            try (ResultSet rs = statement.executeQuery()) {
+                while (rs.next()) {
+                    clients.add(rs.getString("name"));
+                }
+            }
+        }
+        return clients;
+    }
+
+    public boolean deletePolicyById(Connection connection, long policyId) throws SQLException {
+        if (connection == null) {
+            throw new IllegalArgumentException("Database connection is required");
+        }
+
+        try (PreparedStatement statement = connection.prepareStatement(DELETE_POLICY_SQL)) {
+            statement.setLong(1, policyId);
+            return statement.executeUpdate() > 0;
         }
     }
 

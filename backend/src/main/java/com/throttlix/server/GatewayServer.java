@@ -7,21 +7,27 @@ import com.throttlix.auth.ApiKeyAuthService;
 import com.throttlix.core.AlgorithmType;
 import com.throttlix.core.RateLimitPolicy;
 import com.throttlix.core.RateLimitResult;
+import com.throttlix.dao.RateLimitPolicyDAO.PolicyView;
 import com.throttlix.database.DatabaseConfig;
 import com.throttlix.service.ApiKeyManagementService;
 import com.throttlix.service.ApiKeyManagementService.GeneratedApiKey;
 import com.throttlix.service.ApiKeyManagementService.ResourceNotFoundException;
 import com.throttlix.service.ApiKeyManagementService.RevokeResult;
+import com.throttlix.service.PolicyManagementService;
+import com.throttlix.service.PolicyManagementService.PolicyInUseException;
 import com.throttlix.service.RateLimiterService;
+import com.throttlix.service.RequestLogService;
 import com.throttlix.util.ManagementJsonSupport;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
+import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.sql.SQLException;
 import java.text.SimpleDateFormat;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicLong;
@@ -47,6 +53,8 @@ public class GatewayServer {
     private final ApiKeyAuthService authService;
     private final RateLimiterService rateLimiterService;
     private final ApiKeyManagementService managementService;
+    private final PolicyManagementService policyService;
+    private final RequestLogService logService;
     private final DatabaseConfig databaseConfig;
     private final boolean verboseLogging;
 
@@ -59,16 +67,28 @@ public class GatewayServer {
 
     public GatewayServer(int port, ApiKeyAuthService authService, RateLimiterService rateLimiterService,
                          DatabaseConfig databaseConfig, boolean verboseLogging) {
-        this(port, authService, rateLimiterService, new ApiKeyManagementService(), databaseConfig, verboseLogging);
+        this(port, authService, rateLimiterService, new ApiKeyManagementService(),
+                new PolicyManagementService(rateLimiterService), new RequestLogService(),
+                databaseConfig, verboseLogging);
     }
 
     public GatewayServer(int port, ApiKeyAuthService authService, RateLimiterService rateLimiterService,
                          ApiKeyManagementService managementService, DatabaseConfig databaseConfig,
                          boolean verboseLogging) {
+        this(port, authService, rateLimiterService, managementService,
+                new PolicyManagementService(rateLimiterService), new RequestLogService(),
+                databaseConfig, verboseLogging);
+    }
+
+    public GatewayServer(int port, ApiKeyAuthService authService, RateLimiterService rateLimiterService,
+                         ApiKeyManagementService managementService, PolicyManagementService policyService,
+                         RequestLogService logService, DatabaseConfig databaseConfig, boolean verboseLogging) {
         this.port = port;
         this.authService = authService;
         this.rateLimiterService = rateLimiterService;
         this.managementService = managementService;
+        this.policyService = policyService;
+        this.logService = logService;
         this.databaseConfig = databaseConfig;
         this.verboseLogging = verboseLogging;
     }
@@ -183,9 +203,25 @@ public class GatewayServer {
                 return;
             }
 
+            if ("/api/policies".equals(path) || path.startsWith("/api/policies/")) {
+                handlePoliciesManagement(exchange, method, path, startTime);
+                return;
+            }
+
+            if ("/api/logs".equals(path)) {
+                handleLogsQuery(exchange, method, startTime);
+                return;
+            }
+
+            if ("/api/analytics".equals(path) || "/api/stats".equals(path)) {
+                handleAnalyticsQuery(exchange, method, startTime);
+                return;
+            }
+
             // Validate HTTP Method
             if (!"GET".equals(method) && !"POST".equals(method)) {
                 sendError(exchange, 405, "METHOD_NOT_ALLOWED", "HTTP method not allowed on this gateway endpoint", null, 0, 0);
+                logGatewayRequest(requestId, rawApiKey, null, path, method, 405, null, false, startTime);
                 if (verboseLogging) {
                     System.out.println(RED + "  [GATEWAY REJECT] Method " + method + " not allowed." + RESET);
                 }
@@ -205,6 +241,7 @@ public class GatewayServer {
                     System.out.println(RED + "  [GATEWAY ACTION] Request BLOCKED with HTTP 401 Unauthorized" + RESET);
                 }
                 sendError(exchange, 401, "UNAUTHORIZED", "Missing X-API-Key header", null, 0, 0);
+                logGatewayRequest(requestId, null, null, path, method, 401, null, false, startTime);
                 return;
             }
 
@@ -220,6 +257,7 @@ public class GatewayServer {
                     System.out.println(RED + "  [GATEWAY ACTION] Request BLOCKED with HTTP 401 Unauthorized" + RESET);
                 }
                 sendError(exchange, 401, "UNAUTHORIZED", "Invalid or revoked API key", null, 0, 0);
+                logGatewayRequest(requestId, rawApiKey, null, path, method, 401, null, false, startTime);
                 return;
             }
 
@@ -240,6 +278,7 @@ public class GatewayServer {
                     System.out.println(RED + "  [POLICY ERROR] No active rate-limiting policy found for client" + RESET);
                 }
                 sendError(exchange, 400, "BAD_REQUEST", "Invalid or missing rate limit policy", null, 0, 0);
+                logGatewayRequest(requestId, rawApiKey, clientId, path, method, 400, null, false, startTime);
                 return;
             }
 
@@ -286,6 +325,8 @@ public class GatewayServer {
                 }
 
                 sendError(exchange, 429, "REJECTED", result.getMessage(), clientId, remaining, retrySeconds);
+                logGatewayRequest(requestId, rawApiKey, clientId, path, method, 429,
+                        policy.getAlgorithmType().name(), false, startTime);
                 printRequestCompletedFooter(429, startTime);
                 return;
             }
@@ -319,6 +360,8 @@ public class GatewayServer {
             try (OutputStream os = exchange.getResponseBody()) {
                 os.write(bytes);
             }
+            logGatewayRequest(requestId, rawApiKey, clientId, path, method, 200,
+                    policy.getAlgorithmType().name(), true, startTime);
 
             if (verboseLogging) {
                 System.out.println();
@@ -424,6 +467,215 @@ public class GatewayServer {
             } catch (SQLException e) {
                 sendJson(exchange, 500, ManagementJsonSupport.errorToJson("ERROR", 500, "Database operation failed: " + e.getMessage()));
             }
+        }
+
+        private void handlePoliciesManagement(HttpExchange exchange, String method, String path, long startTime) throws IOException {
+            try {
+                if ("/api/policies".equals(path)) {
+                    if ("GET".equals(method)) {
+                        String json = ManagementJsonSupport.policiesToJson(policyService.listPolicies());
+                        sendJson(exchange, 200, json);
+                        return;
+                    }
+                    if ("POST".equals(method)) {
+                        String body = readRequestBody(exchange.getRequestBody());
+                        Map<String, String> fields = ManagementJsonSupport.parseFlatJsonObject(body);
+                        PolicyView created = policyService.createPolicy(
+                                fields.get("name"),
+                                parseAlgorithm(fields.get("algorithm")),
+                                parseRequiredInt(fields.get("requestLimit"), "requestLimit"),
+                                parseOptionalLong(fields.get("windowSeconds")),
+                                parseOptionalInt(fields.get("refillTokens")),
+                                parseOptionalLong(fields.get("refillDurationMillis")),
+                                parseBooleanOrDefault(fields.get("enabled"), true),
+                                parseOptionalLong(fields.get("assignClientId"))
+                        );
+                        sendJson(exchange, 201, ManagementJsonSupport.policyResponseToJson("CREATED", created));
+                        return;
+                    }
+                    sendJson(exchange, 405, ManagementJsonSupport.errorToJson("METHOD_NOT_ALLOWED", 405, "Method not allowed on /api/policies"));
+                    return;
+                }
+
+                if ("POST".equals(method) && path.endsWith("/assign") && path.length() > "/api/policies//assign".length()) {
+                    String idStr = path.substring("/api/policies/".length(), path.length() - "/assign".length());
+                    long policyId = parsePositiveId(idStr, "policy ID");
+                    String body = readRequestBody(exchange.getRequestBody());
+                    Map<String, String> fields = ManagementJsonSupport.parseFlatJsonObject(body);
+                    long clientId = parseRequiredLong(fields.get("clientId"), "clientId");
+                    PolicyView assigned = policyService.assignPolicy(policyId, clientId);
+                    sendJson(exchange, 200, ManagementJsonSupport.policyResponseToJson("SUCCESS", assigned));
+                    return;
+                }
+
+                long policyId = parsePositiveId(path.substring("/api/policies/".length()), "policy ID");
+                if ("PUT".equals(method)) {
+                    String body = readRequestBody(exchange.getRequestBody());
+                    Map<String, String> fields = ManagementJsonSupport.parseFlatJsonObject(body);
+                    PolicyView updated = policyService.updatePolicy(
+                            policyId,
+                            fields.get("name"),
+                            parseAlgorithm(fields.get("algorithm")),
+                            parseRequiredInt(fields.get("requestLimit"), "requestLimit"),
+                            parseOptionalLong(fields.get("windowSeconds")),
+                            parseOptionalInt(fields.get("refillTokens")),
+                            parseOptionalLong(fields.get("refillDurationMillis")),
+                            parseBooleanOrDefault(fields.get("enabled"), true),
+                            parseOptionalLong(fields.get("assignClientId"))
+                    );
+                    sendJson(exchange, 200, ManagementJsonSupport.policyResponseToJson("SUCCESS", updated));
+                    return;
+                }
+
+                if ("DELETE".equals(method)) {
+                    policyService.deletePolicy(policyId);
+                    sendJson(exchange, 200, "{\"status\":\"SUCCESS\",\"policyId\":" + policyId + ",\"deleted\":true}");
+                    return;
+                }
+
+                sendJson(exchange, 405, ManagementJsonSupport.errorToJson("METHOD_NOT_ALLOWED", 405, "Method not allowed on " + path));
+            } catch (IllegalArgumentException e) {
+                sendJson(exchange, 400, ManagementJsonSupport.errorToJson("BAD_REQUEST", 400, e.getMessage()));
+            } catch (ResourceNotFoundException e) {
+                sendJson(exchange, 404, ManagementJsonSupport.errorToJson("NOT_FOUND", 404, e.getMessage()));
+            } catch (PolicyInUseException e) {
+                sendJson(exchange, 409, ManagementJsonSupport.errorToJson("CONFLICT", 409, e.getMessage()));
+            } catch (SQLException e) {
+                sendJson(exchange, 500, ManagementJsonSupport.errorToJson("ERROR", 500, "Database operation failed: " + e.getMessage()));
+            }
+        }
+
+        private void handleLogsQuery(HttpExchange exchange, String method, long startTime) throws IOException {
+            if (!"GET".equals(method)) {
+                sendJson(exchange, 405, ManagementJsonSupport.errorToJson("METHOD_NOT_ALLOWED", 405, "Only GET is allowed on /api/logs"));
+                return;
+            }
+            try {
+                Map<String, String> params = parseQueryParams(exchange.getRequestURI().getRawQuery());
+                int page = parseIntOrDefault(params.get("page"), 1);
+                int pageSize = parseIntOrDefault(params.get("pageSize"), 10);
+                String json = ManagementJsonSupport.logsToJson(
+                        logService.getLogs(params.get("search"), params.get("status"), params.get("endpoint"), page, pageSize)
+                );
+                sendJson(exchange, 200, json);
+            } catch (SQLException e) {
+                sendJson(exchange, 500, ManagementJsonSupport.errorToJson("ERROR", 500, "Failed to retrieve request logs: " + e.getMessage()));
+            }
+        }
+
+        private void handleAnalyticsQuery(HttpExchange exchange, String method, long startTime) throws IOException {
+            if (!"GET".equals(method)) {
+                sendJson(exchange, 405, ManagementJsonSupport.errorToJson("METHOD_NOT_ALLOWED", 405, "Only GET is allowed on /api/analytics"));
+                return;
+            }
+            try {
+                String json = ManagementJsonSupport.analyticsToJson(logService.getDashboardAnalytics());
+                sendJson(exchange, 200, json);
+            } catch (SQLException e) {
+                sendJson(exchange, 500, ManagementJsonSupport.errorToJson("ERROR", 500, "Failed to retrieve analytics: " + e.getMessage()));
+            }
+        }
+
+        private void logGatewayRequest(
+                long requestId,
+                String rawApiKey,
+                String clientName,
+                String endpoint,
+                String method,
+                int statusCode,
+                String algorithm,
+                boolean allowed,
+                long startTime) {
+            if (logService != null) {
+                int latencyMs = (int) Math.max(1L, System.currentTimeMillis() - startTime);
+                logService.recordRequest("REQ-" + requestId, rawApiKey, clientName, endpoint, method,
+                        statusCode, algorithm, allowed, latencyMs);
+            }
+        }
+
+        private static Map<String, String> parseQueryParams(String rawQuery) {
+            Map<String, String> params = new HashMap<>();
+            if (rawQuery == null || rawQuery.isBlank()) {
+                return params;
+            }
+            for (String pair : rawQuery.split("&")) {
+                int idx = pair.indexOf('=');
+                if (idx > 0) {
+                    String key = URLDecoder.decode(pair.substring(0, idx), StandardCharsets.UTF_8);
+                    String val = URLDecoder.decode(pair.substring(idx + 1), StandardCharsets.UTF_8);
+                    params.put(key, val);
+                }
+            }
+            return params;
+        }
+
+        private static int parseIntOrDefault(String raw, int fallback) {
+            if (raw == null || raw.isBlank()) return fallback;
+            try {
+                return Integer.parseInt(raw.trim());
+            } catch (NumberFormatException e) {
+                return fallback;
+            }
+        }
+
+        private static long parsePositiveId(String raw, String label) {
+            try {
+                long id = Long.parseLong(raw.trim());
+                if (id <= 0) throw new IllegalArgumentException(label + " must be positive");
+                return id;
+            } catch (NumberFormatException e) {
+                throw new IllegalArgumentException("Invalid " + label + ": must be a positive integer");
+            }
+        }
+
+        private static AlgorithmType parseAlgorithm(String raw) {
+            if (raw == null || raw.isBlank()) throw new IllegalArgumentException("algorithm is required");
+            try {
+                return AlgorithmType.valueOf(raw.trim().toUpperCase());
+            } catch (IllegalArgumentException e) {
+                throw new IllegalArgumentException("Unsupported algorithm: " + raw);
+            }
+        }
+
+        private static int parseRequiredInt(String raw, String field) {
+            if (raw == null || raw.isBlank()) throw new IllegalArgumentException(field + " is required");
+            try {
+                return Integer.parseInt(raw.trim());
+            } catch (NumberFormatException e) {
+                throw new IllegalArgumentException(field + " must be an integer");
+            }
+        }
+
+        private static long parseRequiredLong(String raw, String field) {
+            if (raw == null || raw.isBlank()) throw new IllegalArgumentException(field + " is required");
+            try {
+                return Long.parseLong(raw.trim());
+            } catch (NumberFormatException e) {
+                throw new IllegalArgumentException(field + " must be an integer");
+            }
+        }
+
+        private static Integer parseOptionalInt(String raw) {
+            if (raw == null || raw.isBlank()) return null;
+            try {
+                return Integer.parseInt(raw.trim());
+            } catch (NumberFormatException e) {
+                throw new IllegalArgumentException("Expected an integer value");
+            }
+        }
+
+        private static Long parseOptionalLong(String raw) {
+            if (raw == null || raw.isBlank()) return null;
+            try {
+                return Long.parseLong(raw.trim());
+            } catch (NumberFormatException e) {
+                throw new IllegalArgumentException("Expected a numeric value");
+            }
+        }
+
+        private static boolean parseBooleanOrDefault(String raw, boolean fallback) {
+            if (raw == null || raw.isBlank()) return fallback;
+            return Boolean.parseBoolean(raw.trim());
         }
 
         private void sendJson(HttpExchange exchange, int statusCode, String json) throws IOException {

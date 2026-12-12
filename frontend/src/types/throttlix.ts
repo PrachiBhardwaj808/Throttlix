@@ -30,11 +30,6 @@ export interface RateLimitGatewayResponse {
 }
 
 export interface GatewayCallResult {
-  id: string
-  timestamp: string
-  method: HttpMethod
-  endpoint: GatewayEndpoint
-  maskedKey: string
   statusCode: number
   statusLabel: string
   allowed: boolean
@@ -45,29 +40,92 @@ export interface GatewayCallResult {
   retryAfterSeconds: number | null
   latencyMs: number
   message: string
-  rawBody: RateLimitGatewayResponse | null
 }
 
-export interface ObservedKeyEntry {
-  id: string
-  label: string
-  maskedKey: string
-  rawKey?: string
-  clientId: string | null
-  algorithm: AlgorithmType | null
-  limit: number | null
-  status: 'ACTIVE' | 'INVALID_OR_REVOKED' | 'UNKNOWN'
-  lastCheckedAt: string
-  lastHttpStatus: number
+export interface ClientRecord {
+  clientId: number
+  name: string
+  active: boolean
+  createdAt: string
 }
 
-export interface ObservedPolicyEntry {
-  clientId: string
+export interface ApiKeyRecord {
+  apiKeyId: number
+  clientId: number
+  clientName: string
+  name: string
+  active: boolean
+  createdAt: string
+  revokedAt: string | null
+}
+
+export interface GeneratedApiKeyResponse {
+  apiKeyId: number
+  clientId: number
+  clientName: string
+  name: string
+  rawKey: string
+  active: boolean
+  createdAt: string
+  message: string
+}
+
+export interface PolicyRecord {
+  policyId: number
+  name: string
   algorithm: AlgorithmType
-  limit: number
-  lastRemaining: number | null
-  lastSeenAt: string
-  source: 'Backend Gateway Response'
+  requestLimit: number
+  windowSeconds: number
+  refillTokens: number | null
+  refillDurationMillis: number | null
+  enabled: boolean
+  createdAt: string
+  assignedClients: string[]
+}
+
+export interface PolicyPayload {
+  name: string
+  algorithm: AlgorithmType
+  requestLimit: number
+  windowSeconds?: number
+  refillTokens?: number
+  refillDurationMillis?: number
+  enabled: boolean
+  assignClientId?: number
+}
+
+export interface RequestLogRecord {
+  logId: number
+  requestId: string | null
+  clientId: number | null
+  clientName: string | null
+  apiKeyId: number | null
+  apiKeyName: string | null
+  endpoint: string
+  httpMethod: string
+  statusCode: number
+  algorithm: string | null
+  allowed: boolean
+  latencyMs: number
+  requestedAt: string
+}
+
+export interface PagedLogsResponse {
+  totalCount: number
+  page: number
+  pageSize: number
+  logs: RequestLogRecord[]
+}
+
+export interface DashboardAnalyticsResponse {
+  totalRequests: number
+  successfulRequests: number
+  blockedRequests: number
+  activeApiKeys: number
+  algorithmStats: { algorithm: string; total: number; allowed: number; rejected: number }[]
+  topEndpoints: { endpoint: string; total: number; allowed: number; rejected: number }[]
+  clientUsage: { client: string; total: number; allowed: number; rejected: number }[]
+  volumeOverTime: { time: string; total: number; allowed: number; rejected: number; avgLatency: number }[]
 }
 
 export interface ToastMessage {

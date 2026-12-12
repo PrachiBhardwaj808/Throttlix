@@ -5,6 +5,7 @@ import com.throttlix.core.AlgorithmType;
 import com.throttlix.core.RateLimitPolicy;
 import com.throttlix.core.RateLimitResult;
 import com.throttlix.service.RateLimiterService;
+import com.throttlix.service.RequestLogService;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.annotation.WebServlet;
 import jakarta.servlet.http.HttpServlet;
@@ -17,14 +18,21 @@ public class RateLimitServlet extends HttpServlet {
 
     private final ApiKeyAuthService authService;
     private final RateLimiterService rateLimiterService;
+    private final RequestLogService logService;
 
     public RateLimitServlet() {
-        this(new ApiKeyAuthService(), new RateLimiterService());
+        this(new ApiKeyAuthService(), new RateLimiterService(), new RequestLogService());
     }
 
     public RateLimitServlet(ApiKeyAuthService authService, RateLimiterService rateLimiterService) {
+        this(authService, rateLimiterService, new RequestLogService());
+    }
+
+    public RateLimitServlet(ApiKeyAuthService authService, RateLimiterService rateLimiterService,
+                            RequestLogService logService) {
         this.authService = authService;
         this.rateLimiterService = rateLimiterService;
+        this.logService = logService;
     }
 
     @Override
@@ -62,6 +70,7 @@ public class RateLimitServlet extends HttpServlet {
 
     private void processRequest(HttpServletRequest request, HttpServletResponse response)
             throws IOException {
+        long startTime = System.currentTimeMillis();
         response.setContentType("application/json");
         response.setCharacterEncoding("UTF-8");
 
@@ -121,6 +130,7 @@ public class RateLimitServlet extends HttpServlet {
                 response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
                 response.getWriter().write("""
                         {"status":"UNAUTHORIZED","message":"Invalid API key"}""");
+                recordServletLog(apiKey, null, "/api/limit", request.getMethod(), 401, null, false, startTime);
                 return;
             }
 
@@ -131,6 +141,7 @@ public class RateLimitServlet extends HttpServlet {
                 response.setStatus(HttpServletResponse.SC_BAD_REQUEST);
                 response.getWriter().write("""
                         {"status":"BAD_REQUEST","message":"Invalid or missing rate limit policy"}""");
+                recordServletLog(apiKey, clientId, "/api/limit", request.getMethod(), 400, null, false, startTime);
                 return;
             }
 
@@ -160,6 +171,8 @@ public class RateLimitServlet extends HttpServlet {
                         result.getMessage()
                 );
                 response.getWriter().write(json);
+                recordServletLog(apiKey, clientId, "/api/limit", request.getMethod(), 200,
+                        policy.getAlgorithmType().name(), true, startTime);
             } else {
                 response.setStatus(429);
                 Long retryAfterMillis = result.getRetryAfterMillis();
@@ -178,6 +191,8 @@ public class RateLimitServlet extends HttpServlet {
                         result.getMessage()
                 );
                 response.getWriter().write(json);
+                recordServletLog(apiKey, clientId, "/api/limit", request.getMethod(), 429,
+                        policy.getAlgorithmType().name(), false, startTime);
             }
         } catch (IllegalArgumentException e) {
             response.setStatus(HttpServletResponse.SC_BAD_REQUEST);
@@ -187,6 +202,15 @@ public class RateLimitServlet extends HttpServlet {
             response.setStatus(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
             response.getWriter().write("""
                     {"status":"ERROR","message":"An unexpected error occurred while processing the request"}""");
+        }
+    }
+
+    private void recordServletLog(String rawApiKey, String clientId, String endpoint, String method,
+                                  int statusCode, String algorithm, boolean allowed, long startTime) {
+        if (logService != null) {
+            int latencyMs = (int) Math.max(1L, System.currentTimeMillis() - startTime);
+            logService.recordRequest(null, rawApiKey, clientId, endpoint,
+                    method != null ? method : "GET", statusCode, algorithm, allowed, latencyMs);
         }
     }
 

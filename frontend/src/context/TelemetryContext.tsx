@@ -1,17 +1,14 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
-import { fetchHealthStatus, maskApiKey, sendGatewayRequest } from '../services/api'
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react'
+import { fetchAnalytics, fetchHealthStatus, fetchLogs, sendGatewayRequest } from '../services/api'
 import type {
+  DashboardAnalyticsResponse,
   GatewayCallResult,
   GatewayEndpoint,
   HealthResponse,
   HttpMethod,
-  ObservedKeyEntry,
-  ObservedPolicyEntry,
+  RequestLogRecord,
   ToastMessage,
 } from '../types/throttlix'
-
-const LOGS_STORAGE_KEY = 'throttlix_real_traffic_logs_v1'
-const KEYS_STORAGE_KEY = 'throttlix_observed_keys_v1'
 
 interface HealthState {
   ok: boolean
@@ -26,35 +23,24 @@ interface TelemetryContextValue {
   health: HealthState
   healthLoading: boolean
   refreshHealth: () => Promise<void>
-  trafficLogs: GatewayCallResult[]
-  observedKeys: ObservedKeyEntry[]
-  observedPolicies: ObservedPolicyEntry[]
+  analytics: DashboardAnalyticsResponse | null
+  recentLogs: RequestLogRecord[]
+  dashboardLoading: boolean
+  dashboardError: string | null
+  refreshDashboard: () => Promise<void>
   requestLoading: boolean
   executeGatewayCall: (params: {
     endpoint: GatewayEndpoint
     method: HttpMethod
     apiKey: string
-    label?: string
     silentToast?: boolean
   }) => Promise<GatewayCallResult>
-  removeObservedKey: (id: string) => void
-  clearTelemetry: () => void
   toasts: ToastMessage[]
   addToast: (toast: Omit<ToastMessage, 'id'>) => void
   dismissToast: (id: string) => void
 }
 
 const TelemetryContext = createContext<TelemetryContextValue | null>(null)
-
-function loadFromStorage<T>(key: string, fallback: T): T {
-  try {
-    const raw = localStorage.getItem(key)
-    if (!raw) return fallback
-    return JSON.parse(raw) as T
-  } catch {
-    return fallback
-  }
-}
 
 export const TelemetryProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [health, setHealth] = useState<HealthState>({
@@ -67,12 +53,10 @@ export const TelemetryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   })
   const [healthLoading, setHealthLoading] = useState<boolean>(true)
   const [requestLoading, setRequestLoading] = useState<boolean>(false)
-  const [trafficLogs, setTrafficLogs] = useState<GatewayCallResult[]>(() =>
-    loadFromStorage<GatewayCallResult[]>(LOGS_STORAGE_KEY, [])
-  )
-  const [observedKeys, setObservedKeys] = useState<ObservedKeyEntry[]>(() =>
-    loadFromStorage<ObservedKeyEntry[]>(KEYS_STORAGE_KEY, [])
-  )
+  const [analytics, setAnalytics] = useState<DashboardAnalyticsResponse | null>(null)
+  const [recentLogs, setRecentLogs] = useState<RequestLogRecord[]>([])
+  const [dashboardLoading, setDashboardLoading] = useState<boolean>(true)
+  const [dashboardError, setDashboardError] = useState<string | null>(null)
   const [toasts, setToasts] = useState<ToastMessage[]>([])
 
   const dismissToast = useCallback((id: string) => {
@@ -104,36 +88,37 @@ export const TelemetryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     setHealthLoading(false)
   }, [])
 
+  const refreshDashboard = useCallback(async () => {
+    setDashboardLoading(true)
+    try {
+      const [statsData, logsData] = await Promise.all([
+        fetchAnalytics(),
+        fetchLogs({ page: 1, pageSize: 8 }),
+      ])
+      setAnalytics(statsData)
+      setRecentLogs(logsData.logs)
+      setDashboardError(null)
+    } catch (err) {
+      setDashboardError(err instanceof Error ? err.message : 'Failed to load backend analytics')
+    } finally {
+      setDashboardLoading(false)
+    }
+  }, [])
+
   useEffect(() => {
     void refreshHealth()
+    void refreshDashboard()
     const timer = window.setInterval(() => {
       void refreshHealth()
     }, 30000)
     return () => window.clearInterval(timer)
-  }, [refreshHealth])
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(LOGS_STORAGE_KEY, JSON.stringify(trafficLogs.slice(0, 500)))
-    } catch {
-      // Ignore storage quota errors
-    }
-  }, [trafficLogs])
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(KEYS_STORAGE_KEY, JSON.stringify(observedKeys))
-    } catch {
-      // Ignore storage quota errors
-    }
-  }, [observedKeys])
+  }, [refreshHealth, refreshDashboard])
 
   const executeGatewayCall = useCallback(
     async (params: {
       endpoint: GatewayEndpoint
       method: HttpMethod
       apiKey: string
-      label?: string
       silentToast?: boolean
     }): Promise<GatewayCallResult> => {
       setRequestLoading(true)
@@ -144,52 +129,17 @@ export const TelemetryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       })
       setRequestLoading(false)
 
-      setTrafficLogs((prev) => [result, ...prev].slice(0, 500))
-
-      const cleanKey = params.apiKey.trim()
-      if (cleanKey && result.statusCode !== 0) {
-        const masked = maskApiKey(cleanKey)
-        const keyStatus: ObservedKeyEntry['status'] =
-          result.statusCode === 200 || result.statusCode === 429
-            ? 'ACTIVE'
-            : result.statusCode === 401 || result.statusCode === 403
-              ? 'INVALID_OR_REVOKED'
-              : 'UNKNOWN'
-
-        setObservedKeys((prev) => {
-          const existingIndex = prev.findIndex((k) => k.maskedKey === masked && (k.clientId === result.clientId || !k.clientId))
-          const nextEntry: ObservedKeyEntry = {
-            id: existingIndex >= 0 ? prev[existingIndex].id : `key-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-            label: params.label?.trim() || (existingIndex >= 0 ? prev[existingIndex].label : result.clientId || 'Probed API Key'),
-            maskedKey: masked,
-            rawKey: cleanKey,
-            clientId: result.clientId ?? (existingIndex >= 0 ? prev[existingIndex].clientId : null),
-            algorithm: result.algorithm ?? (existingIndex >= 0 ? prev[existingIndex].algorithm : null),
-            limit: result.limit ?? (existingIndex >= 0 ? prev[existingIndex].limit : null),
-            status: keyStatus,
-            lastCheckedAt: result.timestamp,
-            lastHttpStatus: result.statusCode,
-          }
-          if (existingIndex >= 0) {
-            const copy = [...prev]
-            copy[existingIndex] = nextEntry
-            return copy
-          }
-          return [nextEntry, ...prev]
-        })
-      }
-
       if (!params.silentToast) {
         if (result.statusCode === 200) {
           addToast({
             type: 'success',
-            title: `200 OK — ${result.endpoint}`,
+            title: `200 OK — ${params.endpoint}`,
             description: `Allowed for ${result.clientId ?? 'client'} (${result.remainingCapacity ?? '—'} remaining, ${result.latencyMs} ms)`,
           })
         } else if (result.statusCode === 429) {
           addToast({
             type: 'warning',
-            title: `429 Too Many Requests — ${result.endpoint}`,
+            title: `429 Too Many Requests — ${params.endpoint}`,
             description: `${result.message}${result.retryAfterSeconds ? ` (Retry-After: ${result.retryAfterSeconds}s)` : ''}`,
           })
         } else if (result.statusCode === 401 || result.statusCode === 403) {
@@ -213,50 +163,14 @@ export const TelemetryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         }
       }
 
+      if (!params.silentToast) {
+        void refreshDashboard()
+      }
+
       return result
     },
-    [addToast]
+    [addToast, refreshDashboard]
   )
-
-  const removeObservedKey = useCallback(
-    (id: string) => {
-      setObservedKeys((prev) => prev.filter((k) => k.id !== id))
-      addToast({
-        type: 'info',
-        title: 'Key removed from local view',
-        description: 'Note: Server-side revocation requires a backend DELETE /api/keys endpoint.',
-      })
-    },
-    [addToast]
-  )
-
-  const clearTelemetry = useCallback(() => {
-    setTrafficLogs([])
-    localStorage.removeItem(LOGS_STORAGE_KEY)
-    addToast({
-      type: 'info',
-      title: 'Session traffic logs cleared',
-    })
-  }, [addToast])
-
-  const observedPolicies = useMemo<ObservedPolicyEntry[]>(() => {
-    const byClient = new Map<string, ObservedPolicyEntry>()
-    for (const log of trafficLogs) {
-      if (log.clientId && log.algorithm && log.limit !== null) {
-        if (!byClient.has(log.clientId)) {
-          byClient.set(log.clientId, {
-            clientId: log.clientId,
-            algorithm: log.algorithm,
-            limit: log.limit,
-            lastRemaining: log.remainingCapacity,
-            lastSeenAt: log.timestamp,
-            source: 'Backend Gateway Response',
-          })
-        }
-      }
-    }
-    return Array.from(byClient.values())
-  }, [trafficLogs])
 
   return (
     <TelemetryContext.Provider
@@ -264,13 +178,13 @@ export const TelemetryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         health,
         healthLoading,
         refreshHealth,
-        trafficLogs,
-        observedKeys,
-        observedPolicies,
+        analytics,
+        recentLogs,
+        dashboardLoading,
+        dashboardError,
+        refreshDashboard,
         requestLoading,
         executeGatewayCall,
-        removeObservedKey,
-        clearTelemetry,
         toasts,
         addToast,
         dismissToast,

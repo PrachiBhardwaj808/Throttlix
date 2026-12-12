@@ -1,50 +1,64 @@
-import React, { useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useState } from 'react'
 import { GatewayRequestRunner } from '../components/GatewayRequestRunner'
-import { BackendGapBanner } from '../components/ui/BackendGapBanner'
-import { ConfirmModal } from '../components/ui/ConfirmModal'
+import { RefreshIcon } from '../components/ui/Icons'
 import { StatusBadge, httpStatusVariant } from '../components/ui/StatusBadge'
-import { useTelemetry } from '../context/TelemetryContext'
+import { fetchLogs } from '../services/api'
+import type { RequestLogRecord } from '../types/throttlix'
 
 const PAGE_SIZE = 10
 
 export const TrafficLogsPage: React.FC = () => {
-  const { trafficLogs, clearTelemetry } = useTelemetry()
+  const [logs, setLogs] = useState<RequestLogRecord[]>([])
+  const [totalCount, setTotalCount] = useState(0)
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState<'ALL' | '200' | '429' | 'AUTH' | 'OTHER'>('ALL')
   const [endpointFilter, setEndpointFilter] = useState<string>('ALL')
   const [page, setPage] = useState(1)
-  const [confirmClearOpen, setConfirmClearOpen] = useState(false)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
 
-  const filteredLogs = useMemo(() => {
-    const q = search.trim().toLowerCase()
-    return trafficLogs.filter((log) => {
-      if (statusFilter === '200' && log.statusCode !== 200) return false
-      if (statusFilter === '429' && log.statusCode !== 429) return false
-      if (statusFilter === 'AUTH' && log.statusCode !== 401 && log.statusCode !== 403) return false
-      if (statusFilter === 'OTHER' && (log.statusCode === 200 || log.statusCode === 429 || log.statusCode === 401 || log.statusCode === 403)) return false
-      if (endpointFilter !== 'ALL' && log.endpoint !== endpointFilter) return false
+  const loadLogs = useCallback(async () => {
+    setLoading(true)
+    try {
+      const res = await fetchLogs({
+        search: search.trim() || undefined,
+        status: statusFilter,
+        endpoint: endpointFilter,
+        page,
+        pageSize: PAGE_SIZE,
+      })
+      setLogs(res.logs)
+      setTotalCount(res.totalCount)
+      setError(null)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load persisted request logs')
+    } finally {
+      setLoading(false)
+    }
+  }, [search, statusFilter, endpointFilter, page])
 
-      if (q) {
-        const hay = `${log.clientId || ''} ${log.maskedKey} ${log.endpoint} ${log.message} ${log.algorithm || ''}`.toLowerCase()
-        if (!hay.includes(q)) return false
-      }
-      return true
-    })
-  }, [trafficLogs, search, statusFilter, endpointFilter])
+  useEffect(() => {
+    void loadLogs()
+  }, [loadLogs])
 
-  const totalPages = Math.max(1, Math.ceil(filteredLogs.length / PAGE_SIZE))
-  const currentPage = Math.min(page, totalPages)
-  const pagedLogs = filteredLogs.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE)
+  const totalPages = Math.max(1, Math.ceil(totalCount / PAGE_SIZE))
 
   return (
     <div className="space-y-5">
-      <BackendGapBanner
-        title="Live Session Telemetry (Persisted Backend Log Endpoint Not Implemented)"
-        missingEndpoints={['GET /api/logs']}
-        details="The backend does not yet expose a persisted /api/logs endpoint or request_logs table. All rows below are real HTTP responses received directly from the backend gateway during this session."
-      />
-
       <GatewayRequestRunner />
+
+      {error && (
+        <div className="bg-rose-50 border border-rose-200 rounded-lg p-3 flex items-center justify-between gap-3 text-xs text-rose-700">
+          <span>{error}</span>
+          <button
+            type="button"
+            onClick={() => void loadLogs()}
+            className="px-2.5 py-1 bg-white border border-rose-200 rounded font-medium hover:bg-rose-100"
+          >
+            Retry
+          </button>
+        </div>
+      )}
 
       <div className="bg-white border border-[#E2E8F0] rounded-lg p-4 shadow-xs">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 mb-4">
@@ -56,8 +70,8 @@ export const TrafficLogsPage: React.FC = () => {
                 setSearch(e.target.value)
                 setPage(1)
               }}
-              placeholder="Search client, masked key, endpoint, message..."
-              className="h-9 px-3 text-sm bg-white border border-[#E2E8F0] rounded-md w-full sm:w-64 focus:outline-none focus:border-[#3B82F6]"
+              placeholder="Search client, key name, endpoint, algorithm, request ID..."
+              className="h-9 px-3 text-sm bg-white border border-[#E2E8F0] rounded-md w-full sm:w-72 focus:outline-none focus:border-[#3B82F6]"
             />
 
             <select
@@ -92,19 +106,20 @@ export const TrafficLogsPage: React.FC = () => {
 
           <button
             type="button"
-            onClick={() => setConfirmClearOpen(true)}
-            disabled={trafficLogs.length === 0}
-            className="h-9 px-3 text-xs font-medium text-[#64748B] bg-white border border-[#E2E8F0] rounded-md hover:bg-slate-50 disabled:opacity-50"
+            onClick={() => void loadLogs()}
+            disabled={loading}
+            className="inline-flex items-center gap-1.5 h-9 px-3 text-xs font-medium text-[#64748B] bg-white border border-[#E2E8F0] rounded-md hover:bg-slate-50"
           >
-            Clear Session Logs
+            <RefreshIcon className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+            Refresh
           </button>
         </div>
 
-        {pagedLogs.length === 0 ? (
+        {loading && logs.length === 0 ? (
+          <div className="py-12 text-center text-xs text-[#64748B]">Loading persisted request logs from MySQL...</div>
+        ) : logs.length === 0 ? (
           <div className="py-12 text-center text-xs text-[#64748B] border border-dashed border-[#E2E8F0] rounded-md">
-            {trafficLogs.length === 0
-              ? 'No traffic logs recorded yet. Send a request using the runner above.'
-              : 'No logs match the current search or filter criteria.'}
+            No persisted logs found matching the current filters.
           </div>
         ) : (
           <>
@@ -113,47 +128,39 @@ export const TrafficLogsPage: React.FC = () => {
                 <thead>
                   <tr className="border-b border-[#E2E8F0] text-xs font-medium text-[#64748B]">
                     <th className="py-2 pr-3">Timestamp</th>
+                    <th className="py-2 pr-3">Request ID</th>
                     <th className="py-2 pr-3">Method</th>
                     <th className="py-2 pr-3">Endpoint</th>
                     <th className="py-2 pr-3">Client / Key</th>
                     <th className="py-2 pr-3">Algorithm</th>
-                    <th className="py-2 pr-3">HTTP Status</th>
-                    <th className="py-2 pr-3">Remaining</th>
-                    <th className="py-2 pr-3">Latency</th>
-                    <th className="py-2">Message</th>
+                    <th className="py-2 pr-3">Status</th>
+                    <th className="py-2 pr-3">Decision</th>
+                    <th className="py-2 text-right">Latency</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#E2E8F0] text-xs">
-                  {pagedLogs.map((log) => (
-                    <tr key={log.id} className="hover:bg-slate-50">
+                  {logs.map((log) => (
+                    <tr key={log.logId} className="hover:bg-slate-50">
                       <td className="py-2.5 pr-3 text-[#64748B] whitespace-nowrap">
-                        {new Date(log.timestamp).toLocaleTimeString()}
+                        {new Date(log.requestedAt).toLocaleString()}
                       </td>
-                      <td className="py-2.5 pr-3 font-mono text-[#1E293B]">{log.method}</td>
+                      <td className="py-2.5 pr-3 font-mono text-[#64748B]">{log.requestId || `#${log.logId}`}</td>
+                      <td className="py-2.5 pr-3 font-mono text-[#1E293B]">{log.httpMethod}</td>
                       <td className="py-2.5 pr-3 font-mono text-[#1E293B]">{log.endpoint}</td>
                       <td className="py-2.5 pr-3 text-[#1E293B]">
-                        {log.clientId ? (
-                          <span>
-                            {log.clientId}{' '}
-                            <span className="text-[#64748B] font-mono">({log.maskedKey})</span>
-                          </span>
-                        ) : (
-                          <span className="font-mono text-[#64748B]">{log.maskedKey}</span>
-                        )}
+                        {log.clientName || 'unauthenticated'}
+                        {log.apiKeyName ? <span className="text-[#64748B]"> ({log.apiKeyName})</span> : null}
                       </td>
                       <td className="py-2.5 pr-3 text-[#64748B]">{log.algorithm || '—'}</td>
                       <td className="py-2.5 pr-3">
-                        <StatusBadge variant={httpStatusVariant(log.statusCode)}>
-                          {log.statusCode === 0 ? 'ERR' : log.statusCode}
+                        <StatusBadge variant={httpStatusVariant(log.statusCode)}>{log.statusCode}</StatusBadge>
+                      </td>
+                      <td className="py-2.5 pr-3">
+                        <StatusBadge variant={log.allowed ? 'success' : 'warning'}>
+                          {log.allowed ? 'ALLOWED' : 'REJECTED'}
                         </StatusBadge>
                       </td>
-                      <td className="py-2.5 pr-3 text-[#1E293B]">
-                        {log.remainingCapacity !== null ? log.remainingCapacity : '—'}
-                      </td>
-                      <td className="py-2.5 pr-3 text-[#64748B] whitespace-nowrap">{log.latencyMs} ms</td>
-                      <td className="py-2.5 text-[#64748B] max-w-xs truncate" title={log.message}>
-                        {log.message}
-                      </td>
+                      <td className="py-2.5 text-right text-[#64748B] whitespace-nowrap">{log.latencyMs} ms</td>
                     </tr>
                   ))}
                 </tbody>
@@ -162,25 +169,24 @@ export const TrafficLogsPage: React.FC = () => {
 
             <div className="flex items-center justify-between pt-3 mt-3 border-t border-[#E2E8F0] text-xs text-[#64748B]">
               <span>
-                Showing {(currentPage - 1) * PAGE_SIZE + 1}–{Math.min(currentPage * PAGE_SIZE, filteredLogs.length)} of{' '}
-                {filteredLogs.length}
+                Showing {(page - 1) * PAGE_SIZE + 1}–{Math.min(page * PAGE_SIZE, totalCount)} of {totalCount}
               </span>
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
                   onClick={() => setPage((p) => Math.max(1, p - 1))}
-                  disabled={currentPage <= 1}
+                  disabled={page <= 1}
                   className="px-2.5 py-1 rounded border border-[#E2E8F0] bg-white hover:bg-slate-50 disabled:opacity-50"
                 >
                   Previous
                 </button>
                 <span className="px-2">
-                  Page {currentPage} / {totalPages}
+                  Page {page} / {totalPages}
                 </span>
                 <button
                   type="button"
                   onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                  disabled={currentPage >= totalPages}
+                  disabled={page >= totalPages}
                   className="px-2.5 py-1 rounded border border-[#E2E8F0] bg-white hover:bg-slate-50 disabled:opacity-50"
                 >
                   Next
@@ -190,18 +196,6 @@ export const TrafficLogsPage: React.FC = () => {
           </>
         )}
       </div>
-
-      <ConfirmModal
-        open={confirmClearOpen}
-        title="Clear Session Traffic Logs"
-        message="This clears all locally recorded gateway responses from this browser session."
-        confirmLabel="Clear Logs"
-        onCancel={() => setConfirmClearOpen(false)}
-        onConfirm={() => {
-          clearTelemetry()
-          setConfirmClearOpen(false)
-        }}
-      />
     </div>
   )
 }

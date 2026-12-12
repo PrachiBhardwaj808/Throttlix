@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react'
+import React from 'react'
 import {
   Area,
   AreaChart,
@@ -11,74 +11,74 @@ import {
   YAxis,
 } from 'recharts'
 import { GatewayRequestRunner } from '../components/GatewayRequestRunner'
+import { RefreshIcon } from '../components/ui/Icons'
 import { StatusBadge, httpStatusVariant } from '../components/ui/StatusBadge'
 import { useTelemetry } from '../context/TelemetryContext'
 
 export const DashboardPage: React.FC = () => {
-  const { trafficLogs, observedKeys } = useTelemetry()
+  const { analytics, recentLogs, dashboardLoading, dashboardError, refreshDashboard } = useTelemetry()
 
-  const stats = useMemo(() => {
-    const total = trafficLogs.length
-    const allowed = trafficLogs.filter((l) => l.statusCode === 200).length
-    const blocked = trafficLogs.filter((l) => l.statusCode === 429).length
-    const activeKeys = observedKeys.filter((k) => k.status === 'ACTIVE').length
-    return { total, allowed, blocked, activeKeys }
-  }, [trafficLogs, observedKeys])
-
-  const timeSeries = useMemo(() => {
-    const buckets = new Map<string, { time: string; allowed: number; rejected: number; total: number }>()
-    const chronological = [...trafficLogs].reverse()
-    for (const log of chronological) {
-      const date = new Date(log.timestamp)
-      const label = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
-      const current = buckets.get(label) || { time: label, allowed: 0, rejected: 0, total: 0 }
-      current.total += 1
-      if (log.statusCode === 200) current.allowed += 1
-      if (log.statusCode === 429) current.rejected += 1
-      buckets.set(label, current)
-    }
-    return Array.from(buckets.values()).slice(-20)
-  }, [trafficLogs])
-
-  const topEndpoints = useMemo(() => {
-    const map = new Map<string, { endpoint: string; count: number; allowed: number; blocked: number }>()
-    for (const log of trafficLogs) {
-      const entry = map.get(log.endpoint) || { endpoint: log.endpoint, count: 0, allowed: 0, blocked: 0 }
-      entry.count += 1
-      if (log.statusCode === 200) entry.allowed += 1
-      if (log.statusCode === 429) entry.blocked += 1
-      map.set(log.endpoint, entry)
-    }
-    return Array.from(map.values()).sort((a, b) => b.count - a.count)
-  }, [trafficLogs])
-
-  const recentLogs = trafficLogs.slice(0, 8)
+  const totalRequests = analytics?.totalRequests ?? 0
+  const successfulRequests = analytics?.successfulRequests ?? 0
+  const blockedRequests = analytics?.blockedRequests ?? 0
+  const activeApiKeys = analytics?.activeApiKeys ?? 0
+  const volumeOverTime = analytics?.volumeOverTime ?? []
+  const topEndpoints = analytics?.topEndpoints ?? []
+  const algorithmStats = analytics?.algorithmStats ?? []
 
   return (
     <div className="space-y-5">
+      {dashboardError && (
+        <div className="bg-rose-50 border border-rose-200 rounded-lg p-3 flex items-center justify-between gap-3 text-xs text-rose-700">
+          <span>Database analytics error: {dashboardError}</span>
+          <button
+            type="button"
+            onClick={() => void refreshDashboard()}
+            className="px-2.5 py-1 bg-white border border-rose-200 rounded font-medium hover:bg-rose-100"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
+      <div className="flex items-center justify-between">
+        <p className="text-xs text-[#64748B]">
+          Live metrics computed from MySQL <code className="font-mono">request_logs</code> and <code className="font-mono">api_keys</code>
+        </p>
+        <button
+          type="button"
+          onClick={() => void refreshDashboard()}
+          disabled={dashboardLoading}
+          className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-[#64748B] bg-white border border-[#E2E8F0] rounded-md hover:bg-slate-50 disabled:opacity-50"
+        >
+          <RefreshIcon className={`w-3.5 h-3.5 ${dashboardLoading ? 'animate-spin' : ''}`} />
+          Refresh
+        </button>
+      </div>
+
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         <div className="bg-white border border-[#E2E8F0] rounded-lg p-4 shadow-xs">
           <p className="text-xs font-medium text-[#64748B]">Total API Requests</p>
-          <p className="text-2xl font-semibold text-[#1E293B] mt-1">{stats.total}</p>
-          <p className="text-xs text-[#64748B] mt-1">Observed in current session</p>
+          <p className="text-2xl font-semibold text-[#1E293B] mt-1">{dashboardLoading && !analytics ? '—' : totalRequests}</p>
+          <p className="text-xs text-[#64748B] mt-1">Persisted in MySQL</p>
         </div>
 
         <div className="bg-white border border-[#E2E8F0] rounded-lg p-4 shadow-xs">
           <p className="text-xs font-medium text-[#64748B]">Successful Requests</p>
-          <p className="text-2xl font-semibold text-emerald-600 mt-1">{stats.allowed}</p>
+          <p className="text-2xl font-semibold text-emerald-600 mt-1">{dashboardLoading && !analytics ? '—' : successfulRequests}</p>
           <p className="text-xs text-[#64748B] mt-1">HTTP 200 OK responses</p>
         </div>
 
         <div className="bg-white border border-[#E2E8F0] rounded-lg p-4 shadow-xs">
           <p className="text-xs font-medium text-[#64748B]">Blocked Requests (HTTP 429)</p>
-          <p className="text-2xl font-semibold text-amber-600 mt-1">{stats.blocked}</p>
+          <p className="text-2xl font-semibold text-amber-600 mt-1">{dashboardLoading && !analytics ? '—' : blockedRequests}</p>
           <p className="text-xs text-[#64748B] mt-1">Rate limit enforced</p>
         </div>
 
         <div className="bg-white border border-[#E2E8F0] rounded-lg p-4 shadow-xs">
           <p className="text-xs font-medium text-[#64748B]">Active API Keys</p>
-          <p className="text-2xl font-semibold text-[#3B82F6] mt-1">{stats.activeKeys}</p>
-          <p className="text-xs text-[#64748B] mt-1">Verified via gateway</p>
+          <p className="text-2xl font-semibold text-[#3B82F6] mt-1">{dashboardLoading && !analytics ? '—' : activeApiKeys}</p>
+          <p className="text-xs text-[#64748B] mt-1">Active keys in database</p>
         </div>
       </div>
 
@@ -87,27 +87,20 @@ export const DashboardPage: React.FC = () => {
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <div className="bg-white border border-[#E2E8F0] rounded-lg p-4 shadow-xs">
           <h3 className="text-sm font-semibold text-[#1E293B]">Request Traffic Over Time</h3>
-          <p className="text-xs text-[#64748B] mb-3">Live request volume by timestamp</p>
-          {timeSeries.length === 0 ? (
+          <p className="text-xs text-[#64748B] mb-3">Historical request volume from MySQL</p>
+          {volumeOverTime.length === 0 ? (
             <div className="h-56 flex items-center justify-center text-xs text-[#64748B] border border-dashed border-[#E2E8F0] rounded-md">
-              Send a request above to view real traffic volume over time.
+              No persisted request logs yet. Send a request above to record traffic.
             </div>
           ) : (
             <div className="h-56">
               <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={timeSeries}>
+                <AreaChart data={volumeOverTime}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
                   <XAxis dataKey="time" tick={{ fontSize: 11, fill: '#64748B' }} />
                   <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#64748B' }} />
                   <Tooltip />
-                  <Area
-                    type="monotone"
-                    dataKey="total"
-                    name="Total Requests"
-                    stroke="#3B82F6"
-                    fill="#EFF6FF"
-                    strokeWidth={2}
-                  />
+                  <Area type="monotone" dataKey="total" name="Total Requests" stroke="#3B82F6" fill="#EFF6FF" strokeWidth={2} />
                 </AreaChart>
               </ResponsiveContainer>
             </div>
@@ -115,21 +108,21 @@ export const DashboardPage: React.FC = () => {
         </div>
 
         <div className="bg-white border border-[#E2E8F0] rounded-lg p-4 shadow-xs">
-          <h3 className="text-sm font-semibold text-[#1E293B]">Allowed vs Rejected Requests</h3>
-          <p className="text-xs text-[#64748B] mb-3">HTTP 200 vs HTTP 429 distribution</p>
-          {timeSeries.length === 0 ? (
+          <h3 className="text-sm font-semibold text-[#1E293B]">Algorithm-Wise Statistics</h3>
+          <p className="text-xs text-[#64748B] mb-3">Allowed vs Rejected requests by rate-limit algorithm</p>
+          {algorithmStats.length === 0 ? (
             <div className="h-56 flex items-center justify-center text-xs text-[#64748B] border border-dashed border-[#E2E8F0] rounded-md">
-              No gateway responses recorded yet.
+              No algorithm metrics recorded yet.
             </div>
           ) : (
             <div className="h-56">
               <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={timeSeries}>
+                <BarChart data={algorithmStats}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
-                  <XAxis dataKey="time" tick={{ fontSize: 11, fill: '#64748B' }} />
+                  <XAxis dataKey="algorithm" tick={{ fontSize: 11, fill: '#64748B' }} />
                   <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#64748B' }} />
                   <Tooltip />
-                  <Bar dataKey="allowed" name="Allowed (200)" fill="#3B82F6" radius={[3, 3, 0, 0]} />
+                  <Bar dataKey="allowed" name="Allowed" fill="#3B82F6" radius={[3, 3, 0, 0]} />
                   <Bar dataKey="rejected" name="Rejected (429)" fill="#F59E0B" radius={[3, 3, 0, 0]} />
                 </BarChart>
               </ResponsiveContainer>
@@ -152,10 +145,10 @@ export const DashboardPage: React.FC = () => {
                   <div>
                     <p className="text-xs font-mono font-medium text-[#1E293B]">{ep.endpoint}</p>
                     <p className="text-[11px] text-[#64748B]">
-                      {ep.allowed} allowed · {ep.blocked} blocked
+                      {ep.allowed} allowed · {ep.rejected} blocked
                     </p>
                   </div>
-                  <span className="text-sm font-semibold text-[#3B82F6]">{ep.count}</span>
+                  <span className="text-sm font-semibold text-[#3B82F6]">{ep.total}</span>
                 </div>
               ))}
             </div>
@@ -166,7 +159,7 @@ export const DashboardPage: React.FC = () => {
           <h3 className="text-sm font-semibold text-[#1E293B] mb-3">Recent API Activity</h3>
           {recentLogs.length === 0 ? (
             <p className="text-xs text-[#64748B] py-8 text-center border border-dashed border-[#E2E8F0] rounded-md">
-              No recent activity. Use the Live Gateway Request Runner above to send requests.
+              No persisted requests yet. Use the Live Gateway Request Runner above to send requests.
             </p>
           ) : (
             <div className="overflow-x-auto">
@@ -175,25 +168,26 @@ export const DashboardPage: React.FC = () => {
                   <tr className="border-b border-[#E2E8F0] text-xs font-medium text-[#64748B]">
                     <th className="py-2 pr-3">Time</th>
                     <th className="py-2 pr-3">Endpoint</th>
-                    <th className="py-2 pr-3">Client</th>
+                    <th className="py-2 pr-3">Client / Key</th>
                     <th className="py-2 pr-3">Status</th>
                     <th className="py-2 text-right">Latency</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#E2E8F0] text-xs">
                   {recentLogs.map((log) => (
-                    <tr key={log.id} className="hover:bg-slate-50">
+                    <tr key={log.logId} className="hover:bg-slate-50">
                       <td className="py-2 pr-3 text-[#64748B] whitespace-nowrap">
-                        {new Date(log.timestamp).toLocaleTimeString()}
+                        {new Date(log.requestedAt).toLocaleTimeString()}
                       </td>
                       <td className="py-2 pr-3 font-mono text-[#1E293B]">
-                        {log.method} {log.endpoint}
+                        {log.httpMethod} {log.endpoint}
                       </td>
-                      <td className="py-2 pr-3 text-[#1E293B]">{log.clientId || log.maskedKey}</td>
+                      <td className="py-2 pr-3 text-[#1E293B]">
+                        {log.clientName || 'unauthenticated'}
+                        {log.apiKeyName ? <span className="text-[#64748B]"> ({log.apiKeyName})</span> : null}
+                      </td>
                       <td className="py-2 pr-3">
-                        <StatusBadge variant={httpStatusVariant(log.statusCode)}>
-                          {log.statusCode === 0 ? 'ERR' : log.statusCode}
-                        </StatusBadge>
+                        <StatusBadge variant={httpStatusVariant(log.statusCode)}>{log.statusCode}</StatusBadge>
                       </td>
                       <td className="py-2 text-right text-[#64748B]">{log.latencyMs} ms</td>
                     </tr>
