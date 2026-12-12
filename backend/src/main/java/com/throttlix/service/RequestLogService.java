@@ -95,15 +95,15 @@ public class RequestLogService {
         }
     }
 
-    public PagedLogsResult getLogs(String search, String statusFilter, String endpoint, int page, int pageSize)
+    public PagedLogsResult getLogs(String search, String statusFilter, String endpoint, String algorithm, int page, int pageSize)
             throws SQLException {
         int safePage = Math.max(1, page);
         int safePageSize = Math.min(100, Math.max(1, pageSize));
         int offset = (safePage - 1) * safePageSize;
 
         try (Connection connection = databaseConfig.getConnection()) {
-            long totalCount = requestLogDAO.countLogs(connection, search, statusFilter, endpoint);
-            List<RequestLog> logs = requestLogDAO.findLogs(connection, search, statusFilter, endpoint, safePageSize, offset);
+            long totalCount = requestLogDAO.countLogs(connection, search, statusFilter, endpoint, algorithm);
+            List<RequestLog> logs = requestLogDAO.findLogs(connection, search, statusFilter, endpoint, algorithm, safePageSize, offset);
             return new PagedLogsResult(logs, totalCount, safePage, safePageSize);
         }
     }

@@ -13,6 +13,7 @@ export const TrafficLogsPage: React.FC = () => {
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState<'ALL' | '200' | '429' | 'AUTH' | 'OTHER'>('ALL')
   const [endpointFilter, setEndpointFilter] = useState<string>('ALL')
+  const [algorithmFilter, setAlgorithmFilter] = useState<string>('ALL')
   const [page, setPage] = useState(1)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -24,6 +25,7 @@ export const TrafficLogsPage: React.FC = () => {
         search: search.trim() || undefined,
         status: statusFilter,
         endpoint: endpointFilter,
+        algorithm: algorithmFilter,
         page,
         pageSize: PAGE_SIZE,
       })
@@ -35,7 +37,7 @@ export const TrafficLogsPage: React.FC = () => {
     } finally {
       setLoading(false)
     }
-  }, [search, statusFilter, endpointFilter, page])
+  }, [search, statusFilter, endpointFilter, algorithmFilter, page])
 
   useEffect(() => {
     void loadLogs()
@@ -101,6 +103,20 @@ export const TrafficLogsPage: React.FC = () => {
               <option value="/api/limit">/api/limit</option>
               <option value="/api/products">/api/products</option>
               <option value="/api/users">/api/users</option>
+            </select>
+
+            <select
+              value={algorithmFilter}
+              onChange={(e) => {
+                setAlgorithmFilter(e.target.value)
+                setPage(1)
+              }}
+              className="h-9 px-2.5 text-sm bg-white border border-[#E2E8F0] rounded-md focus:outline-none focus:border-[#3B82F6]"
+            >
+              <option value="ALL">All Algorithms</option>
+              <option value="TOKEN_BUCKET">Token Bucket</option>
+              <option value="SLIDING_WINDOW">Sliding Window</option>
+              <option value="NONE">Unauthenticated / None</option>
             </select>
           </div>
 

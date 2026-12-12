@@ -40,6 +40,8 @@ export interface GatewayCallResult {
   retryAfterSeconds: number | null
   latencyMs: number
   message: string
+  headers: Record<string, string>
+  rawBody: RateLimitGatewayResponse | null
 }
 
 export interface ClientRecord {

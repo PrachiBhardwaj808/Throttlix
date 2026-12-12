@@ -33,11 +33,12 @@ public class LogsServlet extends HttpServlet {
         String search = request.getParameter("search");
         String status = request.getParameter("status");
         String endpoint = request.getParameter("endpoint");
+        String algorithm = request.getParameter("algorithm");
         int page = parseIntOrDefault(request.getParameter("page"), 1);
         int pageSize = parseIntOrDefault(request.getParameter("pageSize"), 10);
 
         try {
-            PagedLogsResult result = logService.getLogs(search, status, endpoint, page, pageSize);
+            PagedLogsResult result = logService.getLogs(search, status, endpoint, algorithm, page, pageSize);
             response.setStatus(HttpServletResponse.SC_OK);
             response.getWriter().write(ManagementJsonSupport.logsToJson(result));
         } catch (SQLException e) {

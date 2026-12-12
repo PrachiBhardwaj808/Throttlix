@@ -123,6 +123,11 @@ export async function sendGatewayRequest(params: {
       else message = `Gateway responded with HTTP ${response.status}`
     }
 
+    const collectedHeaders: Record<string, string> = {}
+    if (headerLimit !== undefined) collectedHeaders['X-RateLimit-Limit'] = String(headerLimit)
+    if (headerRemaining !== undefined) collectedHeaders['X-RateLimit-Remaining'] = String(headerRemaining)
+    if (headerRetryAfter !== undefined) collectedHeaders['Retry-After'] = String(headerRetryAfter)
+
     return {
       statusCode: response.status,
       statusLabel,
@@ -134,6 +139,8 @@ export async function sendGatewayRequest(params: {
       retryAfterSeconds: Number.isFinite(retryAfterSeconds) ? retryAfterSeconds : null,
       latencyMs,
       message,
+      headers: collectedHeaders,
+      rawBody: body,
     }
   } catch (err) {
     const latencyMs = Math.max(1, Math.round(performance.now() - start))
@@ -149,6 +156,8 @@ export async function sendGatewayRequest(params: {
       retryAfterSeconds: null,
       latencyMs,
       message,
+      headers: {},
+      rawBody: null,
     }
   }
 }
@@ -227,6 +236,7 @@ export async function fetchLogs(params: {
   search?: string
   status?: string
   endpoint?: string
+  algorithm?: string
   page?: number
   pageSize?: number
 }): Promise<PagedLogsResponse> {

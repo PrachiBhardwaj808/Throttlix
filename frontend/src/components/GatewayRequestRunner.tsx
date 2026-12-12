@@ -1,6 +1,7 @@
 import React, { useState } from 'react'
 import { useTelemetry } from '../context/TelemetryContext'
-import type { GatewayEndpoint, HttpMethod } from '../types/throttlix'
+import type { GatewayCallResult, GatewayEndpoint, HttpMethod } from '../types/throttlix'
+import { StatusBadge, httpStatusVariant } from './ui/StatusBadge'
 
 export const GatewayRequestRunner: React.FC = () => {
   const { executeGatewayCall, requestLoading } = useTelemetry()
@@ -8,36 +9,40 @@ export const GatewayRequestRunner: React.FC = () => {
   const [method, setMethod] = useState<HttpMethod>('GET')
   const [apiKey, setApiKey] = useState<string>('thx-test-key-1')
   const [burstRunning, setBurstRunning] = useState<boolean>(false)
+  const [lastResult, setLastResult] = useState<GatewayCallResult | null>(null)
 
   const handleSendSingle = async (e: React.FormEvent) => {
     e.preventDefault()
-    await executeGatewayCall({ endpoint, method, apiKey })
+    const res = await executeGatewayCall({ endpoint, method, apiKey })
+    setLastResult(res)
   }
 
   const handleSendBurst = async () => {
     setBurstRunning(true)
+    let latest: GatewayCallResult | null = null
     for (let i = 0; i < 6; i++) {
-      await executeGatewayCall({
+      latest = await executeGatewayCall({
         endpoint,
         method,
         apiKey,
         silentToast: i < 5,
       })
     }
+    if (latest) setLastResult(latest)
     setBurstRunning(false)
   }
 
   return (
-    <div className="bg-white border border-[#E2E8F0] rounded-lg p-4 shadow-xs">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
+    <div className="bg-white border border-[#E2E8F0] rounded-lg p-4 shadow-xs space-y-3">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
         <div>
-          <h2 className="text-sm font-semibold text-[#1E293B]">Live Gateway Request Runner</h2>
+          <h2 className="text-sm font-semibold text-[#1E293B]">API Playground (Live Gateway Runner)</h2>
           <p className="text-xs text-[#64748B]">
-            Send real HTTP requests to the backend gateway and capture live telemetry.
+            Send real HTTP requests to the backend gateway and inspect status, headers, latency, and JSON payload.
           </p>
         </div>
         <div className="flex items-center gap-1.5 text-xs">
-          <span className="text-[#64748B]">Dev keys:</span>
+          <span className="text-[#64748B]">Demo keys:</span>
           <button
             type="button"
             onClick={() => setApiKey('thx-test-key-1')}
@@ -111,6 +116,31 @@ export const GatewayRequestRunner: React.FC = () => {
           </button>
         </div>
       </form>
+
+      {lastResult && (
+        <div className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-md p-3 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <StatusBadge variant={httpStatusVariant(lastResult.statusCode)}>
+                HTTP {lastResult.statusCode === 0 ? 'ERR' : lastResult.statusCode}
+              </StatusBadge>
+              <span className="font-medium text-[#1E293B]">{lastResult.statusLabel}</span>
+              <span className="text-[#64748B]">Latency: {lastResult.latencyMs} ms</span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-[#64748B]">
+              {Object.entries(lastResult.headers).map(([k, v]) => (
+                <span key={k} className="px-2 py-0.5 bg-white border border-[#E2E8F0] rounded">
+                  {k}: {v}
+                </span>
+              ))}
+            </div>
+          </div>
+
+          <pre className="text-[11px] font-mono bg-white border border-[#E2E8F0] rounded p-2.5 overflow-x-auto text-[#1E293B] max-h-40">
+            {JSON.stringify(lastResult.rawBody ?? { message: lastResult.message }, null, 2)}
+          </pre>
+        </div>
+      )}
     </div>
   )
 }

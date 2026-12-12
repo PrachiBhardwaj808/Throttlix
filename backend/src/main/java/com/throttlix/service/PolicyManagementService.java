@@ -59,20 +59,32 @@ public class PolicyManagementService {
         String cleanName = requirePolicyName(name);
 
         try (Connection connection = databaseConfig.getConnection()) {
-            Client assignClient = null;
-            if (assignClientId != null && assignClientId > 0) {
-                assignClient = clientDAO.findClientById(connection, assignClientId)
-                        .orElseThrow(() -> new ResourceNotFoundException("Client not found: " + assignClientId));
-            }
+            connection.setAutoCommit(false);
+            try {
+                Client assignClient = null;
+                if (assignClientId != null && assignClientId > 0) {
+                    assignClient = clientDAO.findClientById(connection, assignClientId)
+                            .orElseThrow(() -> new ResourceNotFoundException("Client not found: " + assignClientId));
+                }
 
-            long policyId = policyDAO.createPolicy(connection, cleanName, domainPolicy);
-            if (assignClient != null) {
-                policyDAO.assignPolicyToClient(connection, assignClient.clientId(), policyId);
-                evictClientCache(assignClient.name());
-            }
+                long policyId = policyDAO.createPolicy(connection, cleanName, domainPolicy);
+                if (assignClient != null) {
+                    policyDAO.assignPolicyToClient(connection, assignClient.clientId(), policyId);
+                }
+                connection.commit();
 
-            return findPolicyViewById(connection, policyId)
-                    .orElseThrow(() -> new SQLException("Created policy could not be reloaded"));
+                if (assignClient != null) {
+                    evictClientCache(assignClient.name());
+                }
+
+                return findPolicyViewById(connection, policyId)
+                        .orElseThrow(() -> new SQLException("Created policy could not be reloaded"));
+            } catch (SQLException | RuntimeException e) {
+                connection.rollback();
+                throw e;
+            } finally {
+                connection.setAutoCommit(true);
+            }
         }
     }
 
@@ -95,30 +107,42 @@ public class PolicyManagementService {
                 String.valueOf(policyId), "template", algorithm, limit, windowSeconds, refillTokens, refillDurationMillis, enabled);
 
         try (Connection connection = databaseConfig.getConnection()) {
-            Optional<RateLimitPolicy> existing = policyDAO.findPolicyById(connection, policyId, "template");
-            if (existing.isEmpty()) {
-                throw new ResourceNotFoundException("Policy not found: " + policyId);
-            }
+            connection.setAutoCommit(false);
+            try {
+                Optional<RateLimitPolicy> existing = policyDAO.findPolicyById(connection, policyId, "template");
+                if (existing.isEmpty()) {
+                    throw new ResourceNotFoundException("Policy not found: " + policyId);
+                }
 
-            Client assignClient = null;
-            if (assignClientId != null && assignClientId > 0) {
-                assignClient = clientDAO.findClientById(connection, assignClientId)
-                        .orElseThrow(() -> new ResourceNotFoundException("Client not found: " + assignClientId));
-            }
+                Client assignClient = null;
+                if (assignClientId != null && assignClientId > 0) {
+                    assignClient = clientDAO.findClientById(connection, assignClientId)
+                            .orElseThrow(() -> new ResourceNotFoundException("Client not found: " + assignClientId));
+                }
 
-            List<String> affectedClients = policyDAO.findAssignedClientNames(connection, policyId);
-            policyDAO.updatePolicyFull(connection, policyId, cleanName, domainPolicy);
+                List<String> affectedClients = policyDAO.findAssignedClientNames(connection, policyId);
+                policyDAO.updatePolicyFull(connection, policyId, cleanName, domainPolicy);
 
-            if (assignClient != null) {
-                policyDAO.assignPolicyToClient(connection, assignClient.clientId(), policyId);
-                evictClientCache(assignClient.name());
-            }
-            for (String clientName : affectedClients) {
-                evictClientCache(clientName);
-            }
+                if (assignClient != null) {
+                    policyDAO.assignPolicyToClient(connection, assignClient.clientId(), policyId);
+                }
+                connection.commit();
 
-            return findPolicyViewById(connection, policyId)
-                    .orElseThrow(() -> new SQLException("Updated policy could not be reloaded"));
+                if (assignClient != null) {
+                    evictClientCache(assignClient.name());
+                }
+                for (String clientName : affectedClients) {
+                    evictClientCache(clientName);
+                }
+
+                return findPolicyViewById(connection, policyId)
+                        .orElseThrow(() -> new SQLException("Updated policy could not be reloaded"));
+            } catch (SQLException | RuntimeException e) {
+                connection.rollback();
+                throw e;
+            } finally {
+                connection.setAutoCommit(true);
+            }
         }
     }
 

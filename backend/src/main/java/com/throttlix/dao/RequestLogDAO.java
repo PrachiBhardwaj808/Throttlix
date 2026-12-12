@@ -170,6 +170,7 @@ public class RequestLogDAO {
             String search,
             String statusFilter,
             String endpoint,
+            String algorithm,
             int limit,
             int offset) throws SQLException {
         if (connection == null) {
@@ -178,7 +179,7 @@ public class RequestLogDAO {
 
         StringBuilder sql = new StringBuilder(BASE_SELECT_SQL);
         List<Object> params = new ArrayList<>();
-        appendFilters(sql, params, search, statusFilter, endpoint);
+        appendFilters(sql, params, search, statusFilter, endpoint, algorithm);
         sql.append(" ORDER BY l.log_id DESC LIMIT ? OFFSET ?");
         params.add(limit);
         params.add(offset);
@@ -195,7 +196,7 @@ public class RequestLogDAO {
         return logs;
     }
 
-    public long countLogs(Connection connection, String search, String statusFilter, String endpoint)
+    public long countLogs(Connection connection, String search, String statusFilter, String endpoint, String algorithm)
             throws SQLException {
         if (connection == null) {
             throw new IllegalArgumentException("Database connection is required");
@@ -203,7 +204,7 @@ public class RequestLogDAO {
 
         StringBuilder sql = new StringBuilder(BASE_COUNT_SQL);
         List<Object> params = new ArrayList<>();
-        appendFilters(sql, params, search, statusFilter, endpoint);
+        appendFilters(sql, params, search, statusFilter, endpoint, algorithm);
 
         try (PreparedStatement ps = connection.prepareStatement(sql.toString())) {
             bindParams(ps, params);
@@ -313,10 +314,21 @@ public class RequestLogDAO {
             List<Object> params,
             String search,
             String statusFilter,
-            String endpoint) {
+            String endpoint,
+            String algorithm) {
         if (endpoint != null && !endpoint.isBlank() && !"ALL".equalsIgnoreCase(endpoint.trim())) {
             sql.append(" AND l.endpoint = ?");
             params.add(endpoint.trim());
+        }
+
+        if (algorithm != null && !algorithm.isBlank() && !"ALL".equalsIgnoreCase(algorithm.trim())) {
+            String alg = algorithm.trim().toUpperCase();
+            if ("NONE".equals(alg)) {
+                sql.append(" AND l.algorithm IS NULL");
+            } else {
+                sql.append(" AND l.algorithm = ?");
+                params.add(alg);
+            }
         }
 
         if (statusFilter != null && !statusFilter.isBlank() && !"ALL".equalsIgnoreCase(statusFilter.trim())) {

@@ -24,7 +24,9 @@ public class RateLimiterService {
     private final RateLimiter slidingWindowLimiter;
     private final RateLimitPolicyDAO policyDAO;
     private final DatabaseConfig databaseConfig;
-    private final ConcurrentMap<String, RateLimitPolicy> clientPolicies = new ConcurrentHashMap<>();
+    private final ConcurrentMap<String, RateLimitPolicy> explicitPolicies = new ConcurrentHashMap<>();
+    private final ConcurrentMap<String, RateLimitPolicy> dbPolicyCache = new ConcurrentHashMap<>();
+    private final ConcurrentMap<String, RateLimitPolicy> defaultFallbackPolicies = new ConcurrentHashMap<>();
 
     public RateLimiterService() {
         this(new TokenBucketRateLimiter(), new SlidingWindow(), new RateLimitPolicyDAO(), new DatabaseConfig());
@@ -44,10 +46,10 @@ public class RateLimiterService {
     }
 
     private void loadDefaultPolicies() {
-        clientPolicies.put("client-analytics", RateLimitPolicy.createTokenBucketPolicy(
+        defaultFallbackPolicies.put("client-analytics", RateLimitPolicy.createTokenBucketPolicy(
                 "pol-analytics", "client-analytics", 10, 5, 1000
         ));
-        clientPolicies.put("client-mobile", RateLimitPolicy.createSlidingWindowPolicy(
+        defaultFallbackPolicies.put("client-mobile", RateLimitPolicy.createSlidingWindowPolicy(
                 "pol-mobile", "client-mobile", 5, 10000
         ));
     }
@@ -59,19 +61,25 @@ public class RateLimiterService {
 
         String cleanId = clientId.trim();
 
-        // 1. Check in-memory registered policies first
-        RateLimitPolicy cached = clientPolicies.get(cleanId);
-        if (cached != null) {
-            return cached;
+        // 1. Check explicitly registered in-memory policies (used by tests / overrides)
+        RateLimitPolicy explicit = explicitPolicies.get(cleanId);
+        if (explicit != null) {
+            return explicit;
         }
 
-        // 2. Query active policy from MySQL database
+        // 2. Check cached DB policy
+        RateLimitPolicy cachedDb = dbPolicyCache.get(cleanId);
+        if (cachedDb != null) {
+            return cachedDb;
+        }
+
+        // 3. Query active policy from MySQL database
         if (policyDAO != null && databaseConfig != null) {
             try (Connection connection = databaseConfig.getConnection()) {
                 Optional<RateLimitPolicy> dbPolicy = policyDAO.findActivePolicy(connection, cleanId);
                 if (dbPolicy.isPresent()) {
                     RateLimitPolicy policy = dbPolicy.get();
-                    clientPolicies.put(cleanId, policy);
+                    dbPolicyCache.put(cleanId, policy);
                     return policy;
                 }
             } catch (SQLException e) {
@@ -79,18 +87,21 @@ public class RateLimiterService {
             }
         }
 
-        return null;
+        // 4. Fallback to built-in development defaults when DB has no policy or is offline
+        return defaultFallbackPolicies.get(cleanId);
     }
 
     public void registerPolicy(RateLimitPolicy policy) {
         if (policy != null && policy.getClientId() != null) {
-            clientPolicies.put(policy.getClientId(), policy);
+            explicitPolicies.put(policy.getClientId(), policy);
         }
     }
 
     public void evictClientPolicy(String clientId) {
         if (clientId != null && !clientId.isBlank()) {
-            clientPolicies.remove(clientId.trim());
+            String cleanId = clientId.trim();
+            explicitPolicies.remove(cleanId);
+            dbPolicyCache.remove(cleanId);
         }
     }
 

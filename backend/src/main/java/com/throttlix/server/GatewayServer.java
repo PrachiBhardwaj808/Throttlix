@@ -555,7 +555,8 @@ public class GatewayServer {
                 int page = parseIntOrDefault(params.get("page"), 1);
                 int pageSize = parseIntOrDefault(params.get("pageSize"), 10);
                 String json = ManagementJsonSupport.logsToJson(
-                        logService.getLogs(params.get("search"), params.get("status"), params.get("endpoint"), page, pageSize)
+                        logService.getLogs(params.get("search"), params.get("status"), params.get("endpoint"),
+                                params.get("algorithm"), page, pageSize)
                 );
                 sendJson(exchange, 200, json);
             } catch (SQLException e) {

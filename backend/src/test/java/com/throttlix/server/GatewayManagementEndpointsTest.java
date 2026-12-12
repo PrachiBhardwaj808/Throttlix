@@ -187,7 +187,7 @@ class GatewayManagementEndpointsTest {
                 1L, "REQ-1001", 1L, "client-analytics", 2L, "prod-key", "/api/limit", "GET", 200,
                 "TOKEN_BUCKET", true, 12, Instant.parse("2026-01-01T00:00:00Z")
         );
-        when(logService.getLogs(null, "ALL", "ALL", 1, 10))
+        when(logService.getLogs(null, "ALL", "ALL", null, 1, 10))
                 .thenReturn(new PagedLogsResult(List.of(logEntry), 1L, 1, 10));
         when(logService.getDashboardAnalytics()).thenReturn(new DashboardAnalytics(
                 10L, 8L, 2L, 3L,
