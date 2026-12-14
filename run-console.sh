@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-set -e
+set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$SCRIPT_DIR/backend"
-mvn exec:java -Dexec.mainClass="com.throttlix.server.ServerConsole"
+mvn compile exec:java -Dexec.args=server

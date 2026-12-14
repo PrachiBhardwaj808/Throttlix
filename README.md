@@ -109,10 +109,9 @@ The demo seed script provisions:
 - **`client-mobile`** with Sliding Window policy **`pol-mobile`** (Limit: `5` requests / `10 s`) and demo API key `thx-test-key-2` (stored as SHA-256 hash).
 
 ### 6.2 Backend Gateway Execution
-```powershell
-cd backend
-mvn test
-mvn compile exec:java -Dexec.mainClass="com.throttlix.server.ServerConsole"
+Run the gateway from the repository root:
+```bash
+./run-console.sh
 ```
 Verify backend health: `curl.exe -i http://localhost:8080/api/health`
 
@@ -124,7 +123,14 @@ npm run dev
 ```
 Access the Admin Dashboard at `http://localhost:5173` (polls live MySQL telemetry every 3 seconds).
 
-### 6.4 Terminal-Based API Testing (`curl.exe` / PowerShell)
+### 6.4 Interactive CLI Client
+In a second terminal, run the client against the gateway:
+```bash
+./run-client.sh
+```
+The client compiles the current source before starting. Select **9. Configure Demo Rate Limit** to set the demo Token Bucket capacity/refill interval or Sliding Window request limit/duration.
+
+### 6.5 Terminal-Based API Testing (`curl.exe` / PowerShell)
 Send external HTTP requests from PowerShell or Windows Terminal while watching live metrics update on the Admin Dashboard:
 
 ```powershell
