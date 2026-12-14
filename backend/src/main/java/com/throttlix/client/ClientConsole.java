@@ -17,6 +17,9 @@ import java.util.Scanner;
  */
 public class ClientConsole {
 
+    private static final int DEFAULT_TABLE_WIDTH = 100;
+    private static final int MIN_TABLE_WIDTH = 57;
+
     // ANSI colors disabled for clean terminal output
     private static final String RESET = "";
     private static final String CYAN = "";
@@ -78,24 +81,26 @@ public class ClientConsole {
     }
 
     private void printMainMenu() {
+        int width = terminalWidth();
+        String divider = "=".repeat(width);
         System.out.println();
-        System.out.println(CYAN + BOLD + "================================================================================" + RESET);
-        System.out.println(CYAN + BOLD + "                             THROTTLIX API CLIENT                               " + RESET);
-        System.out.println(CYAN + "                       Intelligent API Traffic Manager                          " + RESET);
-        System.out.println(CYAN + BOLD + "================================================================================" + RESET);
-        System.out.println("  Target Server   : " + BOLD + serverUrl + RESET);
-        System.out.println("  Active Endpoint : " + BOLD + endpoint + RESET + " [" + httpMethod + "]");
-        System.out.println("  Active API Key  : " + (apiKey != null ? GREEN + maskApiKey(apiKey) + RESET : YELLOW + "[NOT CONFIGURED]" + RESET));
-        System.out.println(CYAN + "--------------------------------------------------------------------------------" + RESET);
-        System.out.println("  1. Send API Request");
-        System.out.println("  2. Send Multiple Requests (Traffic Burst Simulation)");
-        System.out.println("  3. Configure API Key (Secure Input)");
-        System.out.println("  4. Change API Endpoint / HTTP Method");
-        System.out.println("  5. View Request Configuration");
-        System.out.println("  6. Quick Select Demo Keys (Token Bucket / Sliding Window / Invalid)");
-        System.out.println("  7. Change Target Server URL");
-        System.out.println("  8. Exit");
-        System.out.println(CYAN + "================================================================================" + RESET);
+        System.out.println(CYAN + BOLD + divider + RESET);
+        printWrapped("THROTTLIX API CLIENT");
+        printWrapped("Intelligent API Traffic Manager");
+        System.out.println(CYAN + BOLD + divider + RESET);
+        printWrapped("  Target Server   : " + serverUrl);
+        printWrapped("  Active Endpoint : " + endpoint + " [" + httpMethod + "]");
+        printWrapped("  Active API Key  : " + (apiKey != null ? maskApiKey(apiKey) : "[NOT CONFIGURED]"));
+        System.out.println(CYAN + "-".repeat(width) + RESET);
+        printWrapped("  1. Send API Request");
+        printWrapped("  2. Send Multiple Requests (Traffic Burst Simulation)");
+        printWrapped("  3. Configure API Key (Secure Input)");
+        printWrapped("  4. Change API Endpoint / HTTP Method");
+        printWrapped("  5. View Request Configuration");
+        printWrapped("  6. Quick Select Demo Keys (Token Bucket / Sliding Window / Invalid)");
+        printWrapped("  7. Change Target Server URL");
+        printWrapped("  8. Exit");
+        System.out.println(CYAN + divider + RESET);
     }
 
     private void sendSingleRequest() {
@@ -140,7 +145,7 @@ public class ClientConsole {
             }
         }
 
-        System.out.print("\nEnter number of requests to send (e.g. 5, 10, 15): ");
+        System.out.print("\nRequests to send (e.g. 5): ");
         int totalRequests;
         try {
             totalRequests = Integer.parseInt(scanner.nextLine().trim());
@@ -153,7 +158,7 @@ public class ClientConsole {
             return;
         }
 
-        System.out.print("Enter delay between requests in milliseconds (0 for immediate burst, or e.g. 200): ");
+        System.out.print("Delay in ms (0 for burst): ");
         long delayMs = 0;
         try {
             String delayInput = scanner.nextLine().trim();
@@ -165,18 +170,22 @@ public class ClientConsole {
             delayMs = 0;
         }
 
+        int tableWidth = terminalWidth();
+        int endpointWidth = Math.max(8, Math.min(32, tableWidth - 49));
+        String divider = "-".repeat(tableWidth);
+
         System.out.println();
-        System.out.println(CYAN + BOLD + "===========================================================================================" + RESET);
-        System.out.println(CYAN + BOLD + "                        EXECUTING BURST TRAFFIC SIMULATION                                 " + RESET);
-        System.out.println(CYAN + BOLD + "===========================================================================================" + RESET);
-        System.out.println("  Target Endpoint : " + BOLD + httpMethod + " " + serverUrl + endpoint + RESET);
-        System.out.println("  Total Requests  : " + totalRequests);
-        System.out.println("  Inter-Delay     : " + delayMs + " ms");
-        System.out.println("  API Key Used    : " + maskApiKey(apiKey));
-        System.out.println(CYAN + "-------------------------------------------------------------------------------------------" + RESET);
-        System.out.printf("%-4s %-6s %-18s %-14s %-12s %-14s %-10s %-12s%n",
-                "#", "METHOD", "ENDPOINT", "HTTP STATUS", "REMAINING", "RETRY-AFTER", "LATENCY", "DECISION");
-        System.out.println(CYAN + "-------------------------------------------------------------------------------------------" + RESET);
+        System.out.println(divider);
+        System.out.println("EXECUTING BURST TRAFFIC SIMULATION");
+        System.out.println(divider);
+        printWrapped("Target Endpoint : " + httpMethod + " " + serverUrl + endpoint);
+        System.out.println("Total Requests  : " + totalRequests);
+        System.out.println("Inter-Delay     : " + delayMs + " ms");
+        System.out.println("API Key Used    : " + maskApiKey(apiKey));
+        System.out.println(divider);
+        System.out.println(formatBurstTableRow(tableWidth, endpointWidth,
+                "#", "METHOD", "ENDPOINT", "STATUS", "LEFT", "RETRY", "LATENCY", "DECISION"));
+        System.out.println(divider);
 
         int allowedCount = 0;
         int rateLimitedCount = 0;
@@ -204,7 +213,7 @@ public class ClientConsole {
                     allowedCount++;
                 } else if (statusCode == 429) {
                     statusColor = YELLOW;
-                    decision = "RATE LIMITED";
+                    decision = "LIMITED";
                     rateLimitedCount++;
                 } else {
                     statusColor = RED;
@@ -212,23 +221,18 @@ public class ClientConsole {
                     errorCount++;
                 }
 
-                System.out.printf("%-4d %-6s %-18s " + statusColor + "%-14s" + RESET + " %-12s %-14s %-10s " + statusColor + "%-12s" + RESET + "%n",
-                        i,
-                        httpMethod,
-                        endpoint,
-                        statusCode + " " + getReasonPhrase(statusCode),
-                        remainingHeader,
+                System.out.println(formatBurstTableRow(tableWidth, endpointWidth,
+                        String.valueOf(i), httpMethod, endpoint,
+                        statusCode + " " + getReasonPhrase(statusCode), remainingHeader,
                         (retryAfterHeader.equals("-") ? "-" : retryAfterHeader + " s"),
-                        latency + " ms",
-                        decision
-                );
+                        latency + " ms", decision));
 
                 if (delayMs > 0 && i < totalRequests) {
                     Thread.sleep(delayMs);
                 }
             } catch (IOException | InterruptedException e) {
-                System.out.printf("%-4d %-6s %-18s " + RED + "%-14s" + RESET + " %-12s %-14s %-10s " + RED + "%-12s" + RESET + "%n",
-                        i, httpMethod, endpoint, "ERROR", "-", "-", "-", "FAILED");
+                System.out.println(formatBurstTableRow(tableWidth, endpointWidth,
+                        String.valueOf(i), httpMethod, endpoint, "ERROR", "-", "-", "-", "FAILED"));
                 errorCount++;
                 if (e instanceof InterruptedException) {
                     Thread.currentThread().interrupt();
@@ -237,8 +241,8 @@ public class ClientConsole {
             }
         }
 
-        System.out.println(CYAN + "-------------------------------------------------------------------------------------------" + RESET);
-        System.out.println(BOLD + "[BURST EXECUTION SUMMARY]" + RESET);
+        System.out.println(divider);
+        System.out.println("[BURST EXECUTION SUMMARY]");
         System.out.println("  Total Requests Sent : " + totalRequests);
         System.out.println("  Allowed (200 OK)    : " + GREEN + allowedCount + RESET);
         System.out.println("  Rate Limited (429)  : " + YELLOW + rateLimitedCount + RESET);
@@ -247,7 +251,57 @@ public class ClientConsole {
             double avgLatency = (double) totalLatency / totalRequests;
             System.out.printf("  Average Latency     : %.1f ms%n", avgLatency);
         }
-        System.out.println(CYAN + "===========================================================================================" + RESET);
+        System.out.println(divider);
+    }
+
+    static int terminalWidth() {
+        String configuredWidth = System.getenv("COLUMNS");
+        if (configuredWidth != null) {
+            try {
+                return Math.max(MIN_TABLE_WIDTH, Integer.parseInt(configuredWidth.trim()));
+            } catch (NumberFormatException ignored) {
+                // Use a common terminal width when COLUMNS is unavailable or invalid.
+            }
+        }
+        return DEFAULT_TABLE_WIDTH;
+    }
+
+    private static void printWrapped(String text) {
+        int width = terminalWidth();
+        String remaining = text;
+        while (remaining.length() > width) {
+            int breakAt = remaining.lastIndexOf(' ', width);
+            if (breakAt <= 0) {
+                System.out.println(remaining.substring(0, width - 1) + "~");
+                return;
+            }
+            System.out.println(remaining.substring(0, breakAt));
+            remaining = "  " + remaining.substring(breakAt).stripLeading();
+        }
+        System.out.println(remaining);
+    }
+
+    static String formatBurstTableRow(int tableWidth, int endpointWidth, String... values) {
+        int[] widths = {2, 6, endpointWidth, 10, 4, 5, 7, 8};
+        StringBuilder row = new StringBuilder();
+        for (int i = 0; i < widths.length; i++) {
+            if (i > 0) {
+                row.append(' ');
+            }
+            row.append(padOrClip(values[i], widths[i]));
+        }
+        return padOrClip(row.toString(), tableWidth);
+    }
+
+    private static String padOrClip(String value, int width) {
+        String safeValue = value == null ? "" : value;
+        if (safeValue.length() > width) {
+            if (width <= 1) {
+                return safeValue.substring(0, width);
+            }
+            return safeValue.substring(0, width - 1) + "~";
+        }
+        return safeValue + " ".repeat(width - safeValue.length());
     }
 
     private void displaySingleResponse(HttpResponse<String> response, long latency) {
@@ -368,26 +422,27 @@ public class ClientConsole {
 
     private void selectDemoApiKey() {
         System.out.println();
-        System.out.println(CYAN + BOLD + "[QUICK DEMO API KEYS]" + RESET);
-        System.out.println("  1. Token Bucket Client   : thx-test-key-1 (Capacity: 10 tokens, Refill: 5/sec)");
-        System.out.println("  2. Sliding Window Client : thx-test-key-2 (Limit: 5 requests / 10 sec)");
-        System.out.println("  3. Invalid Key Test      : thx-invalid-key-xyz (Tests 401 Unauthorized)");
-        System.out.println("  4. Custom Key Entry      : Type your own key");
-        System.out.print("Select Key (1-4): ");
+        printWrapped("[QUICK DEMO API KEYS]");
+        printWrapped("  1. Token Bucket Client   : thx-test-key-1 (Capacity: 10 tokens, Refill: 5/sec)");
+        printWrapped("  2. Sliding Window Client : thx-test-key-2 (Limit: 5 requests / 10 sec)");
+        printWrapped("  3. Invalid Key Test      : thx-invalid-key-xyz (Tests 401 Unauthorized)");
+        printWrapped("  4. Custom Key Entry      : Type your own key");
+        System.out.print("Select key (1-4): ");
 
         String choice = scanner.nextLine().trim();
+        System.out.println();
         switch (choice) {
             case "1" -> {
                 this.apiKey = "thx-test-key-1";
-                System.out.println(GREEN + "Active Key: thx-test-key-1 (Token Bucket - client-analytics)" + RESET);
+                System.out.println(GREEN + "Active demo key: thx-test-key-1 (Token Bucket)" + RESET);
             }
             case "2" -> {
                 this.apiKey = "thx-test-key-2";
-                System.out.println(GREEN + "Active Key: thx-test-key-2 (Sliding Window - client-mobile)" + RESET);
+                System.out.println(GREEN + "Active demo key: thx-test-key-2 (Sliding Window)" + RESET);
             }
             case "3" -> {
                 this.apiKey = "thx-invalid-key-xyz";
-                System.out.println(YELLOW + "Active Key: thx-invalid-key-xyz (Simulated unauthorized key)" + RESET);
+                System.out.println(YELLOW + "Active demo key: thx-invalid-key-xyz (invalid)" + RESET);
             }
             case "4" -> configureApiKey();
             default -> System.out.println(RED + "Invalid choice. Key unchanged." + RESET);
