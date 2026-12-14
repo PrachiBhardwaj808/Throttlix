@@ -36,4 +36,17 @@ class ClientConsoleTableTest {
         assertTrue(row.contains("/api/products"));
         assertTrue(row.contains("ALLOWED"));
     }
+
+    @Test
+    void remainingCountIsLabeledAsAdditionalRequests() {
+        assertEquals("8 requests", ClientConsole.formatRemainingRequests("8"));
+        assertEquals("1 request", ClientConsole.formatRemainingRequests("1"));
+        assertEquals("0 requests", ClientConsole.formatRemainingRequests("0"));
+    }
+
+    @Test
+    void missingOrInvalidRemainingCountIsClearlyUnknown() {
+        assertTrue(ClientConsole.formatRemainingRequests(null).startsWith("Unknown"));
+        assertTrue(ClientConsole.formatRemainingRequests("not-a-number").startsWith("Unknown"));
+    }
 }

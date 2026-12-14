@@ -74,6 +74,20 @@ public class TokenBucketRateLimiterTest {
     }
 
     @Test
+    public void acceptedRequestCanStillLeaveZeroAfterConsumingTheRefilledToken() {
+        TokenBucketRateLimiter limiter = new TokenBucketRateLimiter();
+        RateLimitPolicy policy = createPolicy("client-refill-at-limit", 1, 1, 1000L);
+
+        assertTrue(limiter.allowRequest(policy, 0L).isAllowed());
+        assertEquals(0.0, limiter.allowRequest(policy, 0L).getRemainingCapacity());
+
+        RateLimitResult afterRefill = limiter.allowRequest(policy, 1000L);
+
+        assertTrue(afterRefill.isAllowed());
+        assertEquals(0.0, afterRefill.getRemainingCapacity());
+    }
+
+    @Test
     public void testBucketCapacityNeverExceeded() {
         TokenBucketRateLimiter limiter = new TokenBucketRateLimiter();
         RateLimitPolicy policy = createPolicy("client-1", 5, 2, 1000L);

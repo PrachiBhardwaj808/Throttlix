@@ -49,6 +49,20 @@ class SlidingWindowTest {
     }
 
     @Test
+    void acceptedRequestCanStillLeaveZeroAfterUsingTheExpiredWindowSlot() {
+        SlidingWindow limiter = new SlidingWindow();
+        RateLimitPolicy policy = policy("client-window-at-limit", 1, 1_000);
+
+        assertTrue(limiter.allowRequest(policy, 0).isAllowed());
+        assertEquals(0.0, limiter.allowRequest(policy, 1).getRemainingCapacity());
+
+        RateLimitResult afterExpiry = limiter.allowRequest(policy, 1_000);
+
+        assertTrue(afterExpiry.isAllowed());
+        assertEquals(0.0, afterExpiry.getRemainingCapacity());
+    }
+
+    @Test
     void keepsRequestsInsideWindowAndRetriesWhenOldestExpires() {
         SlidingWindow limiter = new SlidingWindow();
         RateLimitPolicy policy = policy("client-a", 2, 10_000);

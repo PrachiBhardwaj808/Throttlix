@@ -182,9 +182,11 @@ public class ClientConsole {
         System.out.println("Total Requests  : " + totalRequests);
         System.out.println("Inter-Delay     : " + delayMs + " ms");
         System.out.println("API Key Used    : " + maskApiKey(apiKey));
+        printWrapped("LEFT = extra whole requests available after this row; N/A = count unavailable");
+        printWrapped("ALLOWED with LEFT 0 means this call used the slot that just refilled or expired.");
         System.out.println(divider);
         System.out.println(formatBurstTableRow(tableWidth, endpointWidth,
-                "#", "METHOD", "ENDPOINT", "STATUS", "LEFT", "RETRY", "LATENCY", "DECISION"));
+                "#", "METHOD", "ENDPOINT", "HTTP", "LEFT", "RETRY", "LATENCY", "DECISION"));
         System.out.println(divider);
 
         int allowedCount = 0;
@@ -201,7 +203,7 @@ public class ClientConsole {
                 totalLatency += latency;
 
                 int statusCode = response.statusCode();
-                String remainingHeader = response.headers().firstValue("X-RateLimit-Remaining").orElse("-");
+                String remainingHeader = response.headers().firstValue("X-RateLimit-Remaining").orElse("N/A");
                 String retryAfterHeader = response.headers().firstValue("Retry-After").orElse("-");
 
                 String statusColor;
@@ -223,7 +225,7 @@ public class ClientConsole {
 
                 System.out.println(formatBurstTableRow(tableWidth, endpointWidth,
                         String.valueOf(i), httpMethod, endpoint,
-                        statusCode + " " + getReasonPhrase(statusCode), remainingHeader,
+                        "HTTP " + statusCode, remainingHeader,
                         (retryAfterHeader.equals("-") ? "-" : retryAfterHeader + " s"),
                         latency + " ms", decision));
 
@@ -232,7 +234,7 @@ public class ClientConsole {
                 }
             } catch (IOException | InterruptedException e) {
                 System.out.println(formatBurstTableRow(tableWidth, endpointWidth,
-                        String.valueOf(i), httpMethod, endpoint, "ERROR", "-", "-", "-", "FAILED"));
+                        String.valueOf(i), httpMethod, endpoint, "ERROR", "N/A", "-", "-", "FAILED"));
                 errorCount++;
                 if (e instanceof InterruptedException) {
                     Thread.currentThread().interrupt();
@@ -293,6 +295,18 @@ public class ClientConsole {
         return padOrClip(row.toString(), tableWidth);
     }
 
+    static String formatRemainingRequests(String remainingHeader) {
+        if (remainingHeader == null || remainingHeader.isBlank()) {
+            return "Unknown (no rate-limit count provided)";
+        }
+        try {
+            long remaining = Long.parseLong(remainingHeader.trim());
+            return remaining + (remaining == 1 ? " request" : " requests");
+        } catch (NumberFormatException ignored) {
+            return "Unknown (invalid rate-limit count)";
+        }
+    }
+
     private static String padOrClip(String value, int width) {
         String safeValue = value == null ? "" : value;
         if (safeValue.length() > width) {
@@ -309,7 +323,7 @@ public class ClientConsole {
         String statusColor = status == 200 ? GREEN : (status == 429 ? YELLOW : RED);
 
         String limitHeader = response.headers().firstValue("X-RateLimit-Limit").orElse("-");
-        String remainingHeader = response.headers().firstValue("X-RateLimit-Remaining").orElse("-");
+        String remainingHeader = response.headers().firstValue("X-RateLimit-Remaining").orElse(null);
         String retryAfterHeader = response.headers().firstValue("Retry-After").orElse("-");
 
         System.out.println();
@@ -319,7 +333,7 @@ public class ClientConsole {
         System.out.println("  Endpoint         : " + endpoint);
         System.out.println("  Response Time    : " + latency + " ms");
         System.out.println("  RateLimit-Limit  : " + limitHeader);
-        System.out.println("  Remaining Limit  : " + remainingHeader);
+        printWrapped("  Requests Remaining: " + formatRemainingRequests(remainingHeader));
         System.out.println("  Retry-After      : " + (retryAfterHeader.equals("-") ? "-" : retryAfterHeader + " seconds"));
         System.out.println();
         System.out.println(BOLD + "  Response Body:" + RESET);
