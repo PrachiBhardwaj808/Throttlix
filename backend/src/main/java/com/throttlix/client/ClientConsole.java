@@ -189,7 +189,7 @@ public class ClientConsole {
         }
 
         int tableWidth = terminalWidth();
-        int endpointWidth = Math.max(8, Math.min(32, tableWidth - 49));
+        int endpointWidth = Math.max(7, Math.min(32, tableWidth - 50));
         String divider = "-".repeat(tableWidth);
 
         System.out.println();
@@ -200,11 +200,10 @@ public class ClientConsole {
         System.out.println("Total Requests  : " + totalRequests);
         System.out.println("Inter-Delay     : " + delayMs + " ms");
         System.out.println("API Key Used    : " + maskApiKey(apiKey));
-        printWrapped("LEFT = extra whole requests available after this row; N/A = count unavailable");
-        printWrapped("ALLOWED with LEFT 0 means this call used the slot that just refilled or expired.");
+        printWrapped("NOW/LEFT = whole request slots available before this attempt / after it; N/A = count unavailable");
         System.out.println(divider);
         System.out.println(formatBurstTableRow(tableWidth, endpointWidth,
-                "#", "METHOD", "ENDPOINT", "HTTP", "LEFT", "RETRY", "LATENCY", "DECISION"));
+                "#", "METHOD", "ENDPOINT", "HTTP", "NOW/L", "RETRY", "LATENCY", "DECISION"));
         System.out.println(divider);
 
         int allowedCount = 0;
@@ -243,7 +242,7 @@ public class ClientConsole {
 
                 System.out.println(formatBurstTableRow(tableWidth, endpointWidth,
                         String.valueOf(i), httpMethod, endpoint,
-                        "HTTP " + statusCode, remainingHeader,
+                        "HTTP " + statusCode, formatNowAndLeft(statusCode, remainingHeader),
                         (retryAfterHeader.equals("-") ? "-" : retryAfterHeader + " s"),
                         latency + " ms", decision));
 
@@ -302,7 +301,7 @@ public class ClientConsole {
     }
 
     static String formatBurstTableRow(int tableWidth, int endpointWidth, String... values) {
-        int[] widths = {2, 6, endpointWidth, 10, 4, 5, 7, 8};
+        int[] widths = {2, 6, endpointWidth, 10, 5, 5, 7, 8};
         StringBuilder row = new StringBuilder();
         for (int i = 0; i < widths.length; i++) {
             if (i > 0) {
@@ -311,6 +310,24 @@ public class ClientConsole {
             row.append(padOrClip(values[i], widths[i]));
         }
         return padOrClip(row.toString(), tableWidth);
+    }
+
+    static String formatNowAndLeft(int statusCode, String remainingHeader) {
+        if (statusCode == 429) {
+            return "0/0";
+        }
+        if (statusCode != 200 || remainingHeader == null || remainingHeader.isBlank()) {
+            return "N/A";
+        }
+        try {
+            long left = Long.parseLong(remainingHeader.trim());
+            if (left < 0 || left == Long.MAX_VALUE) {
+                return "N/A";
+            }
+            return (left + 1) + "/" + left;
+        } catch (NumberFormatException ignored) {
+            return "N/A";
+        }
     }
 
     static String formatRemainingRequests(String remainingHeader) {
