@@ -80,8 +80,8 @@ public class ClientConsole {
                 case "5" -> viewConfiguration();
                 case "6" -> selectDemoApiKey();
                 case "7" -> changeServerUrl();
-                case "9" -> configureDemoRateLimit();
-                case "8", "exit", "quit" -> {
+                case "8" -> configureDemoRateLimit();
+                case "9", "exit", "quit" -> {
                     System.out.println(CYAN + "\nExiting Throttlix API Client. Goodbye!" + RESET);
                     running = false;
                 }
@@ -116,8 +116,8 @@ public class ClientConsole {
         printWrapped("  5. View Request Configuration");
         printWrapped("  6. Quick Select Demo Keys (Token Bucket / Sliding Window / Invalid)");
         printWrapped("  7. Change Target Server URL");
-        printWrapped("  8. Exit");
-        printWrapped("  9. Configure Demo Rate Limit");
+        printWrapped("  8. Configure Demo Rate Limit");
+        printWrapped("  9. Exit");
         System.out.println(CYAN + divider + RESET);
     }
 
