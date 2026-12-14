@@ -183,6 +183,11 @@ public class GatewayServer {
                 return;
             }
 
+            if ("/api/demo/policy".equals(path)) {
+                handleDemoPolicyConfiguration(exchange, method);
+                return;
+            }
+
             if (verboseLogging) {
                 System.out.println(CYAN + "--------------------------------------------------------------------------------" + RESET);
                 System.out.println(BOLD + "[REQUEST RECEIVED]  #REQ-" + requestId + RESET + " at " + timestamp);
@@ -549,6 +554,93 @@ public class GatewayServer {
             } catch (SQLException e) {
                 sendJson(exchange, 500, ManagementJsonSupport.errorToJson("ERROR", 500, "Database operation failed: " + e.getMessage()));
             }
+        }
+
+        private void handleDemoPolicyConfiguration(HttpExchange exchange, String method) throws IOException {
+            if (!"POST".equals(method) && !"GET".equals(method)) {
+                sendJson(exchange, 405, ManagementJsonSupport.errorToJson(
+                        "METHOD_NOT_ALLOWED", 405, "Only GET and POST are allowed on /api/demo/policy"));
+                return;
+            }
+
+            String rawApiKey = exchange.getRequestHeaders().getFirst("X-API-Key");
+            String clientId = rawApiKey == null ? null : authService.authenticate(rawApiKey);
+            if (clientId == null) {
+                sendJson(exchange, 401, ManagementJsonSupport.errorToJson(
+                        "UNAUTHORIZED", 401, "A valid demo API key is required"));
+                return;
+            }
+            if (!"client-analytics".equals(clientId) && !"client-mobile".equals(clientId)) {
+                sendJson(exchange, 403, ManagementJsonSupport.errorToJson(
+                        "FORBIDDEN", 403, "Runtime configuration is available only for demo clients"));
+                return;
+            }
+
+            RateLimitPolicy currentPolicy = rateLimiterService.getPolicy(clientId);
+            if (currentPolicy == null) {
+                sendJson(exchange, 404, ManagementJsonSupport.errorToJson(
+                        "NOT_FOUND", 404, "No rate limit policy is configured for this demo client"));
+                return;
+            }
+            if ("GET".equals(method)) {
+                sendJson(exchange, 200, demoPolicySettingsJson(currentPolicy));
+                return;
+            }
+
+            try {
+                Map<String, String> fields = ManagementJsonSupport.parseFlatJsonObject(
+                        readRequestBody(exchange.getRequestBody()));
+                String limitField = currentPolicy.getAlgorithmType() == AlgorithmType.SLIDING_WINDOW
+                        ? fields.get("requestLimit")
+                        : fields.get("capacity");
+                Integer configuredLimit = parseOptionalInt(limitField);
+                int requestLimit = configuredLimit == null ? currentPolicy.getLimit() : configuredLimit;
+
+                RateLimitPolicy updatedPolicy;
+                if (currentPolicy.getAlgorithmType() == AlgorithmType.SLIDING_WINDOW) {
+                    Long configuredWindowSeconds = parseOptionalLong(fields.get("windowSeconds"));
+                    long windowSeconds = configuredWindowSeconds == null
+                            ? Math.max(1L, (currentPolicy.getWindowDurationMillis() + 999L) / 1000L)
+                            : configuredWindowSeconds;
+                    long windowMillis = Math.multiplyExact(windowSeconds, 1000L);
+                    updatedPolicy = RateLimitPolicy.createSlidingWindowPolicy(
+                            currentPolicy.getPolicyId(), clientId, requestLimit, windowMillis);
+                } else {
+                    Integer configuredRefillTokens = parseOptionalInt(fields.get("refillTokens"));
+                    int refillTokens = configuredRefillTokens == null
+                            ? currentPolicy.getRefillTokens()
+                            : configuredRefillTokens;
+                    Long configuredRefillIntervalSeconds = parseOptionalLong(fields.get("refillIntervalSeconds"));
+                    long refillIntervalSeconds = configuredRefillIntervalSeconds == null
+                            ? Math.max(1L, (currentPolicy.getRefillDurationMillis() + 999L) / 1000L)
+                            : configuredRefillIntervalSeconds;
+                    long refillIntervalMillis = Math.multiplyExact(refillIntervalSeconds, 1000L);
+                    updatedPolicy = RateLimitPolicy.createTokenBucketPolicy(
+                            currentPolicy.getPolicyId(), clientId, requestLimit, refillTokens, refillIntervalMillis);
+                }
+
+                rateLimiterService.registerPolicy(updatedPolicy);
+                sendJson(exchange, 200, demoPolicySettingsJson(updatedPolicy));
+            } catch (IllegalArgumentException | ArithmeticException e) {
+                sendJson(exchange, 400, ManagementJsonSupport.errorToJson(
+                        "BAD_REQUEST", 400, e.getMessage() == null ? "Invalid rate limit settings" : e.getMessage()));
+            }
+        }
+
+        private String demoPolicySettingsJson(RateLimitPolicy policy) {
+            String settings;
+            if (policy.getAlgorithmType() == AlgorithmType.SLIDING_WINDOW) {
+                long windowSeconds = Math.max(1L, (policy.getWindowDurationMillis() + 999L) / 1000L);
+                settings = "\"requestLimit\":" + policy.getLimit() + ",\"windowSeconds\":" + windowSeconds;
+            } else {
+                long refillIntervalSeconds = Math.max(1L, (policy.getRefillDurationMillis() + 999L) / 1000L);
+                settings = "\"capacity\":" + policy.getLimit()
+                        + ",\"refillTokens\":" + policy.getRefillTokens()
+                        + ",\"refillIntervalSeconds\":" + refillIntervalSeconds;
+            }
+            return "{\"status\":\"SUCCESS\",\"clientId\":\"" + policy.getClientId()
+                    + "\",\"algorithm\":\"" + policy.getAlgorithmType().name()
+                    + "\"," + settings + ",\"scope\":\"server-session\"}";
         }
 
         private void handleLogsQuery(HttpExchange exchange, String method, long startTime) throws IOException {

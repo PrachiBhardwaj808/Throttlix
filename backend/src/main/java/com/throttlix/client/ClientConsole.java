@@ -8,6 +8,8 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.Scanner;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Terminal 2: Throttlix Interactive Client Console.
@@ -39,6 +41,13 @@ public class ClientConsole {
     private String apiKey = null;
     private String endpoint = DEFAULT_ENDPOINT;
     private String httpMethod = DEFAULT_METHOD;
+    private int tokenBucketCapacity = 10;
+    private int tokenBucketRefillTokens = 5;
+    private long tokenBucketRefillIntervalSeconds = 1;
+    private int slidingWindowRequestLimit = 5;
+    private long slidingWindowDurationSeconds = 10;
+    private boolean tokenBucketSettingsLoaded;
+    private boolean slidingWindowSettingsLoaded;
 
     public ClientConsole() {
         this.httpClient = HttpClient.newBuilder()
@@ -60,7 +69,7 @@ public class ClientConsole {
 
         while (running) {
             printMainMenu();
-            System.out.print(CYAN + BOLD + "Select Option (1-8): " + RESET);
+            System.out.print(CYAN + BOLD + "Select Option (1-9): " + RESET);
             String input = scanner.nextLine().trim();
 
             switch (input) {
@@ -71,11 +80,12 @@ public class ClientConsole {
                 case "5" -> viewConfiguration();
                 case "6" -> selectDemoApiKey();
                 case "7" -> changeServerUrl();
+                case "9" -> configureDemoRateLimit();
                 case "8", "exit", "quit" -> {
                     System.out.println(CYAN + "\nExiting Throttlix API Client. Goodbye!" + RESET);
                     running = false;
                 }
-                default -> System.out.println(RED + "Invalid option. Please choose between 1 and 8." + RESET);
+                default -> System.out.println(RED + "Invalid option. Please choose between 1 and 9." + RESET);
             }
         }
     }
@@ -91,6 +101,13 @@ public class ClientConsole {
         printWrapped("  Target Server   : " + serverUrl);
         printWrapped("  Active Endpoint : " + endpoint + " [" + httpMethod + "]");
         printWrapped("  Active API Key  : " + (apiKey != null ? maskApiKey(apiKey) : "[NOT CONFIGURED]"));
+        if ("thx-test-key-1".equals(apiKey) && tokenBucketSettingsLoaded) {
+            printWrapped("  Rate Limit      : " + tokenBucketCapacity + " tokens; refill "
+                    + tokenBucketRefillTokens + " / " + tokenBucketRefillIntervalSeconds + " sec");
+        } else if ("thx-test-key-2".equals(apiKey) && slidingWindowSettingsLoaded) {
+            printWrapped("  Rate Limit      : " + slidingWindowRequestLimit + " requests / "
+                    + slidingWindowDurationSeconds + " sec");
+        }
         System.out.println(CYAN + "-".repeat(width) + RESET);
         printWrapped("  1. Send API Request");
         printWrapped("  2. Send Multiple Requests (Traffic Burst Simulation)");
@@ -100,6 +117,7 @@ public class ClientConsole {
         printWrapped("  6. Quick Select Demo Keys (Token Bucket / Sliding Window / Invalid)");
         printWrapped("  7. Change Target Server URL");
         printWrapped("  8. Exit");
+        printWrapped("  9. Configure Demo Rate Limit");
         System.out.println(CYAN + divider + RESET);
     }
 
@@ -523,6 +541,173 @@ public class ClientConsole {
             }
             this.serverUrl = url;
             System.out.println(GREEN + "Target Server URL updated to: " + serverUrl + RESET);
+        }
+    }
+
+    private void configureDemoRateLimit() {
+        if (!isDemoApiKey(apiKey)) {
+            System.out.println("Select a demo API key first to configure its runtime rate limit.");
+            selectDemoApiKey();
+        }
+        if (!isDemoApiKey(apiKey)) {
+            System.out.println("Rate limit configuration is available for the two demo API keys only.");
+            return;
+        }
+        if (!loadCurrentDemoPolicy()) {
+            return;
+        }
+
+        boolean tokenBucket = "thx-test-key-1".equals(apiKey);
+        int requestLimit;
+        Integer refillTokens = null;
+        Long durationSeconds;
+
+        if (tokenBucket) {
+            Integer capacity = readPositiveInt("Bucket capacity in requests", tokenBucketCapacity);
+            if (capacity == null) return;
+            refillTokens = readPositiveInt("Tokens added per refill", tokenBucketRefillTokens);
+            if (refillTokens == null) return;
+            durationSeconds = readPositiveLong("Refill interval in seconds", tokenBucketRefillIntervalSeconds);
+            if (durationSeconds == null) return;
+            requestLimit = capacity;
+        } else {
+            Integer limit = readPositiveInt("Maximum requests in the window", slidingWindowRequestLimit);
+            if (limit == null) return;
+            durationSeconds = readPositiveLong("Sliding window duration in seconds", slidingWindowDurationSeconds);
+            if (durationSeconds == null) return;
+            requestLimit = limit;
+        }
+
+        String body = tokenBucket
+                ? "{\"capacity\":" + requestLimit + ",\"refillTokens\":" + refillTokens
+                        + ",\"refillIntervalSeconds\":" + durationSeconds + "}"
+                : "{\"requestLimit\":" + requestLimit + ",\"windowSeconds\":" + durationSeconds + "}";
+        try {
+            String baseUrl = serverUrl.endsWith("/")
+                    ? serverUrl.substring(0, serverUrl.length() - 1)
+                    : serverUrl;
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create(baseUrl + "/api/demo/policy"))
+                    .timeout(Duration.ofSeconds(5))
+                    .header("Accept", "application/json")
+                    .header("Content-Type", "application/json")
+                    .header("X-API-Key", apiKey.trim())
+                    .POST(HttpRequest.BodyPublishers.ofString(body))
+                    .build();
+            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+            if (response.statusCode() != 200) {
+                System.out.println("Rate limit update failed (HTTP " + response.statusCode() + "): " + response.body());
+                return;
+            }
+
+            if (tokenBucket) {
+                tokenBucketCapacity = requestLimit;
+                tokenBucketRefillTokens = refillTokens;
+                tokenBucketRefillIntervalSeconds = durationSeconds;
+                printWrapped("Applied: bucket capacity " + requestLimit + ", refill "
+                        + refillTokens + " tokens every " + durationSeconds + " sec.");
+            } else {
+                slidingWindowRequestLimit = requestLimit;
+                slidingWindowDurationSeconds = durationSeconds;
+                printWrapped("Applied: " + requestLimit + " requests per " + durationSeconds + " sec.");
+            }
+            System.out.println("This runtime setting resets when the gateway restarts.");
+        } catch (IOException | InterruptedException e) {
+            System.out.println("Could not update the gateway rate limit: " + e.getMessage());
+            if (e instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    private Integer readPositiveInt(String label, int defaultValue) {
+        System.out.print(label + " [" + defaultValue + "]: ");
+        String value = scanner.nextLine().trim();
+        if (value.isEmpty()) return defaultValue;
+        try {
+            int parsed = Integer.parseInt(value);
+            if (parsed > 0) return parsed;
+        } catch (NumberFormatException ignored) {
+            // Report a single user-facing validation message below.
+        }
+        System.out.println("Enter a whole number greater than zero.");
+        return null;
+    }
+
+    private Long readPositiveLong(String label, long defaultValue) {
+        System.out.print(label + " [" + defaultValue + "]: ");
+        String value = scanner.nextLine().trim();
+        if (value.isEmpty()) return defaultValue;
+        try {
+            long parsed = Long.parseLong(value);
+            if (parsed > 0) return parsed;
+        } catch (NumberFormatException ignored) {
+            // Report a single user-facing validation message below.
+        }
+        System.out.println("Enter a whole number greater than zero.");
+        return null;
+    }
+
+    private static boolean isDemoApiKey(String key) {
+        return "thx-test-key-1".equals(key) || "thx-test-key-2".equals(key);
+    }
+
+    private boolean loadCurrentDemoPolicy() {
+        try {
+            String baseUrl = serverUrl.endsWith("/")
+                    ? serverUrl.substring(0, serverUrl.length() - 1)
+                    : serverUrl;
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create(baseUrl + "/api/demo/policy"))
+                    .timeout(Duration.ofSeconds(5))
+                    .header("Accept", "application/json")
+                    .header("X-API-Key", apiKey.trim())
+                    .GET()
+                    .build();
+            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+            if (response.statusCode() != 200) {
+                System.out.println("Could not load current gateway settings (HTTP " + response.statusCode() + ").");
+                return false;
+            }
+
+            String body = response.body();
+            if ("thx-test-key-1".equals(apiKey)) {
+                if (!body.contains("\"algorithm\":\"TOKEN_BUCKET\"")) {
+                    System.out.println("This demo client's gateway policy is not Token Bucket.");
+                    return false;
+                }
+                tokenBucketCapacity = (int) jsonLong(body, "capacity", tokenBucketCapacity);
+                tokenBucketRefillTokens = (int) jsonLong(body, "refillTokens", tokenBucketRefillTokens);
+                tokenBucketRefillIntervalSeconds = jsonLong(
+                        body, "refillIntervalSeconds", tokenBucketRefillIntervalSeconds);
+                tokenBucketSettingsLoaded = true;
+            } else {
+                if (!body.contains("\"algorithm\":\"SLIDING_WINDOW\"")) {
+                    System.out.println("This demo client's gateway policy is not Sliding Window.");
+                    return false;
+                }
+                slidingWindowRequestLimit = (int) jsonLong(body, "requestLimit", slidingWindowRequestLimit);
+                slidingWindowDurationSeconds = jsonLong(body, "windowSeconds", slidingWindowDurationSeconds);
+                slidingWindowSettingsLoaded = true;
+            }
+            return true;
+        } catch (IOException | InterruptedException e) {
+            System.out.println("Could not load gateway settings: " + e.getMessage());
+            if (e instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
+            return false;
+        }
+    }
+
+    private static long jsonLong(String json, String field, long fallback) {
+        Matcher matcher = Pattern.compile("\\\"" + Pattern.quote(field) + "\\\"\\s*:\\s*(\\d+)")
+                .matcher(json);
+        if (!matcher.find()) return fallback;
+        try {
+            return Long.parseLong(matcher.group(1));
+        } catch (NumberFormatException ignored) {
+            return fallback;
         }
     }
 
