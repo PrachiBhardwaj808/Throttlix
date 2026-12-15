@@ -1,5 +1,7 @@
 # Architecture Decision Log (ADR) — Throttlix
 
+> **Current runtime clarification:** ADR-001 records the original servlet/Tomcat design baseline. The runnable local gateway now starts `GatewayServer` with Java's embedded HTTP server; see ADR-005 and [Architecture](../ARCHITECTURE.md). The root launch scripts do not require Tomcat.
+
 ## 1. Overview
 This log documents the key architectural and technical decisions made during the design and development of **Throttlix**, detailing the context, options evaluated, rationale, and consequences.
 
@@ -88,3 +90,14 @@ This log documents the key architectural and technical decisions made during the
   - Even in the event of a database compromise, raw API keys cannot be reverse-engineered.
 - **Consequences:**
   - Lost keys cannot be retrieved; they must be revoked and regenerated.
+
+---
+
+### ADR-005: Embedded Java HTTP Server for the Current Local Gateway
+- **Decision ID:** `ADR-005`
+- **Date:** 2026-12-15
+- **Status:** **Accepted**
+- **Context:** The project needs a reproducible local gateway process for the CLI and React dashboard without requiring an external application container.
+- **Decision:** The root `run-console.sh` launcher runs `com.throttlix.server.ServerConsole`, which starts `GatewayServer` on Java's embedded `com.sun.net.httpserver.HttpServer` by default on port 8080.
+- **Reasoning:** The gateway and its HTTP routes can be started directly through Maven for local demonstrations and development.
+- **Consequences:** The documented local workflow needs Java and Maven, but not Tomcat. Servlet adapters and WAR packaging remain in the repository and do not describe the root script's runtime path.

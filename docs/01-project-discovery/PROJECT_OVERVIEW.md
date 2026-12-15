@@ -1,90 +1,61 @@
 # Project Overview — Throttlix
 
-## 1. Document Metadata
-- **Project Name:** Throttlix — Intelligent API Traffic Management Platform
-- **Document Version:** 1.0.0
-- **Status:** Approved Baseline (Source: Project Handbook)
-- **Primary Stakeholders:** Engineering Team, API Owners, System Administrators
+## What it does
 
----
+Throttlix is a Java API gateway demonstration. It authenticates API keys, applies either Token Bucket or Sliding Window limits, returns HTTP 200 or 429 decisions, and records request telemetry. A React dashboard displays health, request logs, and MySQL-backed analytics. An interactive Java client sends individual requests and configurable bursts.
 
-## 2. Executive Summary
-**Throttlix** is an intelligent API traffic management and rate limiting platform designed to operate as a lightweight traffic-control layer between external API consumers and protected backend services. It evaluates incoming HTTP requests in real time, validates client API credentials, applies configurable usage policies, permits allowed traffic, rejects excess requests with HTTP `429 Too Many Requests`, and records detailed metrics for operational observability.
+The current gateway exposes demo routes such as `/api/products`, `/api/users`, and `/api/limit`. The local implementation returns mock protected-resource data; it does not proxy to an independently configured production service.
 
----
+## Runtime components
 
-## 3. Project Vision & Background
-Modern applications frequently encounter sudden, unpredictable surges in API request volumes—such as flash sales, automated scrapers, buggy retry loops, or distributed denial-of-service attempts. Without an intelligent rate limiting and traffic-control boundary, backend services risk resource exhaustion, cascading service degradation, and total outage.
+- **Java 21 gateway:** `GatewayServer` uses Java's embedded `com.sun.net.httpserver.HttpServer`, listening on port 8080 by default.
+- **Rate-limit engine:** per-client Token Bucket and rolling Sliding Window state.
+- **Persistence:** JDBC connects to MySQL for configured clients, API-key hashes, policies, logs, and analytics. Built-in demo data can support requests while MySQL is unavailable, but does not persist dashboard history.
+- **Web dashboard:** React + TypeScript + Vite on port 5173. Vite proxies `/api` calls to Java; the browser never connects directly to MySQL.
+- **Interactive client:** Java `ClientConsole` uses `HttpClient` to send requests to the gateway.
 
-Throttlix provides a dedicated, lightweight, and deterministic traffic governance platform that guarantees fair capacity allocation, protects critical backend infrastructure, and provides operators with immediate visibility into consumption trends.
-
----
-
-## 4. Problem Statement & Motivation
-In unprotected backend environments:
-1. **Resource Exhaustion:** Bursts of incoming traffic exhaust server CPU, memory, database connection pools, and thread capacity.
-2. **The "Noisy Neighbor" Effect:** A single abusive client or faulty client-side loop consumes an unfair proportion of system bandwidth, starving legitimate callers.
-3. **Operational Blindness:** Engineering teams lack granular, real-time insight into which API keys or endpoints generate traffic spikes or encounter recurring rejections.
-4. **Rigid Policies:** Rate limits are often hardcoded into application endpoints, making policy updates cumbersome and prone to redeployment overhead.
-
----
-
-## 5. Target Audience & Users
-Throttlix is designed for:
-- **API Owners & Service Providers:** Teams publishing public or internal REST APIs requiring fine-grained usage tiers.
-- **Small-to-Medium Engineering Teams:** Development teams looking for a standalone, low-overhead traffic gateway without the complexity of heavy service-mesh architectures.
-- **System Administrators & Operators:** Operations personnel requiring visibility into request volume, failure trends, and consumer usage patterns.
-
----
-
-## 6. Proposed Solution & Core Workflow
-Throttlix acts as an intermediary gateway processing requests through the following sequence:
+## Request overview
 
 ```mermaid
 sequenceDiagram
-    autonumber
-    participant Client as API Client / Consumer
-    participant Gateway as Throttlix Gateway (Tomcat / Servlet)
-    participant Auth as Auth & Policy Service
-    participant Engine as Rate Limiting Engine
-    participant DB as PostgreSQL Database
-    participant Backend as Protected Backend Service
-
-    Client->>Gateway: HTTP Request with X-API-Key
-    Gateway->>Auth: Identify caller & lookup policy
-    Auth->>DB: Query active key & client policy
-    DB-->>Auth: Policy configuration
-    Gateway->>Engine: Evaluate request against policy
-    alt Request Allowed
-        Engine-->>Gateway: Decision: ALLOW (Remaining Tokens / Budget)
-        Gateway->>Backend: Forward request to destination
-        Backend-->>Gateway: Backend HTTP Response
-        Gateway->>DB: Asynchronously log request outcome
-        Gateway-->>Client: HTTP 200 OK with X-RateLimit headers
-    else Request Exceeds Limit
-        Engine-->>Gateway: Decision: REJECT
-        Gateway->>DB: Log rejection outcome
-        Gateway-->>Client: HTTP 429 Too Many Requests (Retry-After header)
+    participant Client as CLI / curl / API client
+    participant Gateway as Java GatewayServer :8080
+    participant Auth as API key authentication
+    participant Limiter as Token Bucket / Sliding Window
+    participant DB as MySQL
+    Client->>Gateway: Request + X-API-Key
+    Gateway->>Auth: Resolve client
+    Auth->>DB: Look up active key (if database is configured)
+    Auth-->>Gateway: Client identity
+    Gateway->>Limiter: Evaluate policy
+    alt Allowed
+        Limiter-->>Gateway: Allowed + remaining quota
+        Gateway-->>Client: HTTP 200
+    else Limited
+        Limiter-->>Gateway: Denied + retry time
+        Gateway-->>Client: HTTP 429 + Retry-After
     end
+    Gateway->>DB: Persist request telemetry when available
 ```
 
----
+## Demo rate-limit controls
 
-## 7. Core Functionality (MVP Scope)
-1. **API Key Lifecycle Management:** Generation, hashing, secure storage, and revocation of client API credentials.
-2. **API Key Authentication:** Header-based (`X-API-Key`) client identification and status verification.
-3. **Configurable Rate Limiting Algorithms:**
-   - **Token Bucket Algorithm:** Accommodates legitimate short bursts while strictly regulating steady-state request velocity.
-   - **Sliding Window Algorithm:** Enforces strict request volume caps over rolling time windows, eliminating boundary-burst vulnerabilities.
-4. **Deterministic HTTP Response Handling:** Standards-compliant status codes (`200`, `400`, `401`, `403`, `429`, `500`) and standard rate-limiting response headers (`X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Reset`, `Retry-After`).
-5. **Durable Request Logging:** Relational persistence of request metadata and outcomes in PostgreSQL using raw JDBC.
-6. **Observability Dashboard:** A modern React + TypeScript dashboard displaying traffic volume, allowed vs. rejected distributions, active keys, and latency graphs.
+The demo clients are seeded as:
 
----
+| API key | Algorithm | Default |
+| --- | --- | --- |
+| `thx-test-key-1` | Token Bucket | Capacity 10; refill 5 tokens per second |
+| `thx-test-key-2` | Sliding Window | 5 requests per 10 seconds |
 
-## 8. Expected Project Outcomes
-- **Guaranteed System Stability:** Complete protection of downstream backend endpoints against volume-induced degradation.
-- **Transparent Traffic Governance:** Clear, actionable feedback provided to client applications through standard HTTP headers and status codes.
-- **Full Operational Observability:** Actionable telemetry allowing teams to identify traffic patterns, monitor consumption by tier, and adjust limits dynamically.
-- **Clean Architectural Foundation:** A maintainable, modular codebase built on Core Java 21, Jakarta Servlets, JDBC, and PostgreSQL, designed to allow future scaling via distributed Redis counters.
+CLI option 8 allows changing demo capacity/refill or window limit/duration for the running gateway session. Option 9 exits the client. In the CLI burst table, `NOW/LEFT` shows whole request slots before the current attempt and after it; for example, `1/0` means the request consumed the one available slot.
 
+## Local workflow
+
+See [Development Workflow](../DEVELOPMENT_WORKFLOW.md) for prerequisites and commands. The short version is:
+
+1. Start MySQL and load `database/mysql-schema.sql` and `database/seed-demo.sql` when persisted dashboard data is needed.
+2. Run `./run-console.sh` at the repository root.
+3. Run `cd frontend && npm ci && npm run dev` in another terminal.
+4. Optionally run `./run-client.sh` in a third terminal to generate traffic.
+
+See [Architecture](../ARCHITECTURE.md), [Flow](../FLOW.md), [HTTP API](../03-system-design/API_DOCUMENTATION.md), and [Codebase Guide](../CODEBASE_GUIDE.md) for implementation details.

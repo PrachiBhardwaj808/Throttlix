@@ -1,5 +1,7 @@
 # Module Breakdown — Throttlix
 
+> This is a subsystem specification. Some route names and Servlet-oriented descriptions below reflect earlier design plans; for the current runnable implementation, use the [Codebase Guide](../CODEBASE_GUIDE.md), [Architecture](../ARCHITECTURE.md), and [HTTP API](API_DOCUMENTATION.md).
+
 ## 1. Overview
 This document breaks down the **Throttlix** platform into modular, decoupled subsystems, establishing clear boundaries, contracts, inputs, outputs, and ownership.
 

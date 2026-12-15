@@ -1,32 +1,31 @@
-# React + TypeScript + Vite
+# Throttlix Admin Dashboard
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+React + TypeScript dashboard built with Vite. It uses the Java gateway HTTP API for health, analytics, logs, client/key management, and rate-limit policies.
 
-Currently, two official plugins are available:
+## Run locally
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+Start the Java gateway from the repository root in another terminal:
 
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the Oxlint configuration
-
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `oxlint-tsgolint` and editing `.oxlintrc.json`:
-
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
+```bash
+./run-console.sh
 ```
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+Then, from this directory:
+
+```bash
+npm ci
+npm run dev
+```
+
+Open <http://localhost:5173>. Vite proxies `/api` to `http://localhost:8080` by default. To point the dev server to a different Java API, set `VITE_API_BASE_URL` in `.env.local`.
+
+The browser does not connect to MySQL. Java handles API calls and loads persisted dashboard telemetry using JDBC. Start and seed MySQL to use the database-backed analytics, logs, keys, and policies.
+
+## Checks
+
+```bash
+npm run build
+npm run lint
+```
+
+For the full Java, database, frontend, and CLI workflow, see [Development Workflow](../docs/DEVELOPMENT_WORKFLOW.md). For the browser-to-Java request path, see [Frontend and Java Integration](../docs/FRONTEND_BACKEND_INTEGRATION.md).

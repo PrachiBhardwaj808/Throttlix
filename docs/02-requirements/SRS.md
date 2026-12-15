@@ -1,5 +1,7 @@
 # Software Requirements Specification (SRS) — Throttlix
 
+> This document records project requirements and design intent. For the current implementation and runnable local workflow, see [Architecture](../ARCHITECTURE.md), [Flow](../FLOW.md), and [Development Workflow](../DEVELOPMENT_WORKFLOW.md).
+
 ## 1. Introduction
 
 ### 1.1 Purpose

@@ -1,5 +1,7 @@
 # UI/UX Design & Dashboard Specifications — Throttlix
 
+> This is a design specification. The shipped pages and Java API connection are summarized in the [Frontend and Java Integration guide](../FRONTEND_BACKEND_INTEGRATION.md); the current screen implementation is under `frontend/src/pages/`.
+
 ## 1. Executive Summary & Design Vision
 The **Throttlix Dashboard** is an administrative and operational web interface built with **React 19**, **TypeScript**, and **Tailwind CSS**. 
 
