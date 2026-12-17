@@ -25,7 +25,7 @@ export const ApiKeysPage: React.FC = () => {
     try {
       const [clientList, keyList] = await Promise.all([fetchClients(), fetchApiKeys()])
       setClients(clientList)
-      setKeys(keyList)
+      setKeys(keyList.filter((k) => k.active))
       setSelectedClientId((prev) => prev || (clientList[0] ? String(clientList[0].clientId) : ''))
       setError(null)
     } catch (err) {
