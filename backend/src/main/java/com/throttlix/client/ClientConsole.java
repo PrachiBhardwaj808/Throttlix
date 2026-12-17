@@ -203,7 +203,7 @@ public class ClientConsole {
         printWrapped("NOW/LEFT = whole request slots available before this attempt / after it; N/A = count unavailable");
         System.out.println(divider);
         System.out.println(formatBurstTableRow(tableWidth, endpointWidth,
-                "#", "METHOD", "ENDPOINT", "HTTP", "NOW/L", "RETRY", "LATENCY", "DECISION"));
+                "#", "METHOD", "ENDPOINT", "HTTP", "NOW/LEFT", "RETRY", "LATENCY", "DECISION"));
         System.out.println(divider);
 
         int allowedCount = 0;
@@ -301,7 +301,7 @@ public class ClientConsole {
     }
 
     static String formatBurstTableRow(int tableWidth, int endpointWidth, String... values) {
-        int[] widths = {2, 6, endpointWidth, 10, 5, 5, 7, 8};
+        int[] widths = {2, 6, endpointWidth, 10, 8, 5, 7, 8};
         StringBuilder row = new StringBuilder();
         for (int i = 0; i < widths.length; i++) {
             if (i > 0) {
@@ -579,7 +579,20 @@ public class ClientConsole {
         Integer refillTokens = null;
         Long durationSeconds;
 
-        if (tokenBucket) {
+        System.out.println("  1. Configure custom rate limit");
+        System.out.println("  2. Reset to default");
+        System.out.print("Select an option [1]: ");
+        String mode = scanner.nextLine().trim();
+        if ("2".equals(mode)) {
+            if (tokenBucket) {
+                requestLimit = 10;
+                refillTokens = 5;
+                durationSeconds = 1L;
+            } else {
+                requestLimit = 5;
+                durationSeconds = 10L;
+            }
+        } else if (tokenBucket) {
             Integer capacity = readPositiveInt("Bucket capacity in requests", tokenBucketCapacity);
             if (capacity == null) return;
             refillTokens = readPositiveInt("Tokens added per refill", tokenBucketRefillTokens);
